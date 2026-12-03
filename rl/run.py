@@ -1,0 +1,310 @@
+"""Outcome-only self-play for the Stockfish tiny evaluator."""
+import argparse
+import array
+import multiprocessing
+import sys
+import time
+import concurrent.futures
+import json
+import math
+import os
+from pathlib import Path
+import random
+import statistics
+from contextlib import ExitStack
+
+import chess
+import chess.engine
+
+def start_engine(stack, binary, weights):
+    engine = stack.enter_context(chess.engine.SimpleEngine.popen_uci(
+        str(binary), env={**os.environ, "STOCKFISH_RL_WEIGHTS": str(weights)}
+    ))
+    engine.configure({"Threads": 1, "Hash": 16})
+    return engine
+
+
+def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies):
+    with ExitStack() as stack:
+        primary = start_engine(stack, binary, net)
+        other = start_engine(stack, binary, opponent) if opponent != net else primary
+        for game_id in ids:
+            opening = random.Random(seed + (game_id // 2 if paired else game_id))
+            while True:
+                board = chess.Board()
+                prefix = []
+                for _ in range(6):
+                    legal = list(board.legal_moves)
+                    if not legal:
+                        break
+                    move = opening.choice(legal)
+                    prefix.append(move.uci())
+                    board.push(move)
+                if len(prefix) == 6 and not board.is_game_over():
+                    break
+
+            moves = []
+            token = object()
+            primary_white = game_id % 2 == 0
+            outcome = board.outcome(claim_draw=True)
+            while outcome is None and len(moves) < max_plies:
+                engine = primary if board.turn == primary_white else other
+                move = engine.play(board, chess.engine.Limit(nodes=budget), game=token).move
+                if move is None:
+                    raise RuntimeError("Stockfish returned no move in a live position")
+                moves.append(move.uci())
+                board.push(move)
+                outcome = board.outcome(claim_draw=True)
+
+            yield_record = dict(id=game_id, prefix=prefix, moves=moves,
+                                result=outcome.result() if outcome else "*")
+            # Each worker owns its shard file. Completed games survive interruption.
+            with path.open("a", encoding="utf-8") as file:
+                file.write(json.dumps(yield_record) + "\n")
+                file.flush()
+                os.fsync(file.fileno())
+
+
+def read_records(path):
+    if not path.exists():
+        return []
+    raw = path.read_bytes()
+    whole = raw[:raw.rfind(b"\n") + 1]
+    if whole != raw:
+        with path.open("r+b") as file:
+            file.truncate(len(whole))
+    return [json.loads(line) for line in whole.splitlines()]
+
+
+def games(folder, args, net, opponent, count, seed, paired=False):
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = [folder / f"worker-{i}.jsonl" for i in range(args.workers)]
+    records = {r["id"]: r for path in paths for r in read_records(path)}
+    missing = sorted(set(range(count)) - records.keys())
+    if missing:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+            pending = [
+                pool.submit(play_shard, path, args.engine, net, opponent, args.nodes,
+                            seed, missing[i::args.workers], paired, args.max_plies)
+                for i, path in enumerate(paths) if missing[i::args.workers]
+            ]
+            for future in concurrent.futures.as_completed(pending):
+                future.result()
+        records = {r["id"]: r for path in paths for r in read_records(path)}
+    return [records[i] for i in range(count)]
+
+
+def model():
+    from torch import nn
+    return nn.Sequential(nn.Linear(768, 128), nn.Hardtanh(0, 1),
+                         nn.Linear(128, 128), nn.Hardtanh(0, 1), nn.Linear(128, 1))
+
+
+def export(net, path):
+    blocks = [net[0].weight.T, net[0].bias, net[2].weight,
+              net[2].bias, net[4].weight, net[4].bias]
+    values = array.array("f")
+    for block in blocks:
+        values.extend(block.detach().reshape(-1).tolist())
+    if sys.byteorder != "little":
+        values.byteswap()
+    payload = b"SFRL128!" + values.tobytes()
+    temporary = path.with_suffix(".tmp")
+    temporary.write_bytes(payload)
+    temporary.replace(path)
+
+
+def features(board):
+    flipped = board.turn == chess.BLACK
+    return [
+        64 * (6 * ((piece.color == chess.BLACK) ^ flipped) + piece.piece_type - 1)
+        + (square ^ (56 if flipped else 0))
+        for square, piece in board.piece_map().items()
+    ]
+
+
+def examples(records):
+    for record in records:
+        outcome = record["result"]
+        if outcome == "*":
+            continue
+        board = chess.Board()
+        for move in record["prefix"]:
+            board.push_uci(move)
+        for ply, move in enumerate(record["moves"]):
+            if ply % 3 == 0:
+                target = 0 if outcome == "1/2-1/2" else (
+                    1 if (outcome == "1-0") == board.turn else -1
+                )
+                yield features(board), target
+            board.push_uci(move)
+
+
+def train(net, records, seed, optimizer):
+    import torch
+
+    samples = list(examples(records))
+    if not samples or all(target == 0 for _, target in samples):
+        raise RuntimeError("No decisive training examples. Increase games/nodes or try a new seed/run.")
+    rng = random.Random(seed)
+    losses = []
+    for _ in range(2):
+        rng.shuffle(samples)
+        for offset in range(0, len(samples), 256):
+            batch = samples[offset:offset + 256]
+            x = torch.zeros(len(batch), 768)
+            rows = [i for i, (indices, _) in enumerate(batch) for _ in indices]
+            cols = [j for indices, _ in batch for j in indices]
+            x[rows, cols] = 1
+            y = torch.tensor([target for _, target in batch], dtype=torch.float32)
+            loss = (net(x).squeeze(1).tanh() - y).square().mean()
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            losses.append(loss.item())
+    return len(samples), statistics.mean(losses)
+
+
+def match_summary(records):
+    pairs = []
+    wins = draws = losses = 0
+    for i in range(0, len(records), 2):
+        results = [records[i]["result"], records[i + 1]["result"]]
+        if "*" in results:
+            continue
+        scores = [0.5 if result == "1/2-1/2" else float(result == win)
+                  for result, win in zip(results, ("1-0", "0-1"))]
+        wins += scores.count(1)
+        draws += scores.count(0.5)
+        losses += scores.count(0)
+        pairs.append(statistics.mean(scores))
+    summary = dict(wins=wins, draws=draws, losses=losses, pairs=len(pairs),
+                   excluded_pairs=len(records) // 2 - len(pairs))
+    if pairs:
+        score = statistics.mean(pairs)
+        summary["score"] = score
+        summary["elo"] = 400 * math.log10(score / (1 - score)) if 0 < score < 1 else None
+    if len(pairs) >= 2:
+        rng = random.Random(42)
+        means = sorted(statistics.mean(rng.choices(pairs, k=len(pairs))) for _ in range(2000))
+        summary["paired_score_95pct_bootstrap"] = [means[50], means[1949]]
+    return summary
+
+
+def atomic_json(path, data):
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    temp.replace(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", type=Path, default=Path("Stockfish/src/stockfish"))
+    parser.add_argument("--run", type=Path, default=Path("runs/pilot"))
+    parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--games", type=int, default=100)
+    parser.add_argument("--pairs", type=int, default=25)
+    parser.add_argument("--nodes", type=int, default=256)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--max-plies", type=int, default=512)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+    if min(args.rounds, args.games, args.pairs, args.nodes, args.workers, args.max_plies) < 1:
+        parser.error("Counts and limits must be positive")
+    args.engine = args.engine.resolve(strict=True)
+    args.run = args.run.resolve()
+    args.run.mkdir(parents=True, exist_ok=True)
+    settings = {k: v for k, v in vars(args).items() if k not in {"rounds", "engine", "run"}}
+    settings["engine"] = str(args.engine)
+    settings_path = args.run / "settings.json"
+    if settings_path.exists() and settings != json.loads(settings_path.read_text()):
+        parser.error("Settings changed. Use a different --run directory.")
+    atomic_json(settings_path, settings)
+
+    import torch
+    torch.set_num_threads(min(4, args.workers))
+    torch.manual_seed(args.seed)
+    net = model()
+
+    def weights(round_number):
+        return args.run / f"net-{round_number:03}.bin"
+
+    if not weights(0).exists():
+        export(net, weights(0))
+    for number in range(1, args.rounds + 1):
+        round_dir = args.run / f"round-{number:03}"
+        report = round_dir / "report.json"
+        if report.exists():
+            print(report.read_text(), flush=True)
+            continue
+        print(f"Round {number}: generating {args.games} games", flush=True)
+        started = time.monotonic()
+        fresh = games(round_dir / "selfplay", args, weights(number - 1),
+                      weights(number - 1), args.games, args.seed + number * 100000)
+        print(f"Self-play stage: {time.monotonic() - started:.1f}s", flush=True)
+        checkpoint = round_dir / "model.pt"
+        if checkpoint.exists():
+            saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
+            net.load_state_dict(saved["state"])
+            metrics = saved["metrics"]
+        else:
+            optimizer = torch.optim.Adam(net.parameters(), lr=0.001)
+            if number > 1:
+                previous = args.run / f"round-{number - 1:03}" / "model.pt"
+                previous_state = torch.load(previous, map_location="cpu", weights_only=True)
+                net.load_state_dict(previous_state["state"])
+                if "optimizer" in previous_state:
+                    optimizer.load_state_dict(previous_state["optimizer"])
+                    print("Restored Adam state from the previous round", flush=True)
+            replay = []
+            if number > 1:
+                previous_games = args.run / f"round-{number - 1:03}" / "selfplay"
+                replay = [r for p in sorted(previous_games.glob("worker-*.jsonl"))
+                          for r in read_records(p)]
+            counts = {result: sum(r["result"] == result for r in fresh)
+                      for result in ("1-0", "0-1", "1/2-1/2", "*")}
+            print(f"Self-play outcomes: {counts}", flush=True)
+            sample_count, loss = train(net, fresh + replay, args.seed + number, optimizer)
+            metrics = dict(selfplay=counts, samples=sample_count, training_loss=loss)
+            temporary = checkpoint.with_suffix(".tmp")
+            torch.save({
+                "state": net.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "metrics": metrics,
+            }, temporary)
+            temporary.replace(checkpoint)
+        export(net, weights(number))
+        previous_round = number - 1
+        print(f"Round {number}: testing against round {previous_round}", flush=True)
+        match = games(round_dir / "evaluation-previous", args, weights(number),
+                      weights(previous_round), 2 * args.pairs,
+                      args.seed + 800000000 + number * 100000, paired=True)
+        result = match_summary(match)
+        metrics["fixed_node_match"] = {"opponent_round": previous_round, **result}
+
+        prior = {}
+        if previous_round:
+            prior_report = args.run / f"round-{previous_round:03}" / "report.json"
+            prior = json.loads(prior_report.read_text()).get("elo_progress", {})
+        total = prior.get("cumulative_elo", 0.0)
+        delta = result.get("elo")
+        metrics["elo_progress"] = {
+            "reference_round": prior.get("reference_round", previous_round),
+            "delta_elo": delta,
+            "cumulative_elo": total + delta if total is not None and delta is not None else None,
+        }
+
+        if number % 10 == 0:
+            anchor_round = number - 10
+            print(f"Round {number}: testing against anchor round {anchor_round}", flush=True)
+            anchor = games(round_dir / "evaluation-anchor", args, weights(number),
+                           weights(anchor_round), 10 * args.pairs,
+                           args.seed + 1600000000 + number * 100000, paired=True)
+            metrics["anchor_match"] = {"opponent_round": anchor_round, **match_summary(anchor)}
+        atomic_json(report, metrics)
+        print(report.read_text(), flush=True)
+
+
+if __name__ == "__main__":
+    main()
+

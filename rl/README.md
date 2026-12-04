@@ -105,3 +105,16 @@ STOCKFISH_RL_INT8=1 .venv/bin/python -u rl/run.py --engine src/stockfish \
 The custom evaluator plays first in the report. The official opponent uses its
 own default network. The run settings pin both executable hashes, the custom
 checkpoint, and the book for resume. A sweep leaves the Elo estimate undefined.
+
+To use a common opponent throughout training, add
+`--test-stockfish "$HOME/Stockfish-dev/src/stockfish"` to the training command.
+Each new checkpoint plays `--pairs` color-reversed pairs at 4000 nodes per
+move against 400 nodes per move for the official opponent, independent of the
+self-play budget. All rounds use the same seeded test openings. The report's
+`stockfish_match` is a direct result, so it is never added to a cumulative
+ladder. This option replaces previous-checkpoint and anchor matches.
+
+An existing training run can switch once by adding this option while keeping
+its other settings. Completed reports stay available, and incomplete
+checkpoint matches under the old protocol are not reused. Subsequent resumes
+must specify the same test binary and inference mode.

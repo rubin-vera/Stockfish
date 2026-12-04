@@ -17,6 +17,10 @@ from contextlib import ExitStack
 import chess
 import chess.engine
 
+
+STOCKFISH_TEST_NODES = 4000
+STOCKFISH_TEST_OPPONENT_NODES = 400
+
 def start_engine(stack, binary, weights, int8=None):
     env = os.environ.copy()
     if weights is None:
@@ -137,10 +141,13 @@ def games(folder, args, net, opponent, count, seed, paired=False):
     if missing:
         book = args.book if paired else args.training_book
         starts = sample_openings(book, count // 2 if paired else count, seed) if book is not None else None
+        nodes = STOCKFISH_TEST_NODES if paired and args.test_stockfish else args.nodes
+        opponent_nodes = STOCKFISH_TEST_OPPONENT_NODES if paired and args.test_stockfish else args.opponent_nodes
         with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             pending = [
-                pool.submit(play_shard, path, args.engine, net, opponent, args.nodes,
-                            seed, missing[i::args.workers], paired, args.max_plies, starts, args.match_int8, args.opponent_engine, args.opponent_nodes)
+                pool.submit(play_shard, path, args.engine, net, opponent, nodes,
+                            seed, missing[i::args.workers], paired, args.max_plies, starts,
+                            args.match_int8, args.opponent_engine if paired else None, opponent_nodes)
                 for i, path in enumerate(paths) if missing[i::args.workers]
             ]
             for future in concurrent.futures.as_completed(pending):
@@ -274,6 +281,8 @@ def main():
                                help="Play a standalone match between two custom nets")
     match_options.add_argument("--match-stockfish", nargs=2, type=Path, metavar=("NET", "BINARY"),
                                help="Play a custom net against a separate stock binary")
+    match_options.add_argument("--test-stockfish", type=Path, metavar="BINARY",
+                               help="Test each trained checkpoint against Stockfish at 4000:400 nodes")
     parser.add_argument("--match-int8", action="store_true",
                         help="Use int8 for the first engine and FP32 for its opponent")
     parser.add_argument("--opponent-nodes", type=int,
@@ -291,7 +300,7 @@ def main():
     args.run = args.run.resolve()
     args.run.mkdir(parents=True, exist_ok=True)
     settings = {k: v for k, v in vars(args).items()
-                if k not in {"rounds", "engine", "run", "book", "training_book", "match", "match_int8", "match_stockfish", "opponent_nodes"}}
+                if k not in {"rounds", "engine", "run", "book", "training_book", "match", "match_int8", "match_stockfish", "opponent_nodes", "test_stockfish"}}
     settings["engine"] = str(args.engine)
     loaded_books = {}
     for option in ("book", "training_book"):
@@ -328,13 +337,32 @@ def main():
             "int8": "STOCKFISH_RL_INT8" in os.environ,
             "full_refresh": "STOCKFISH_RL_FULL_REFRESH" in os.environ,
         }
+    if args.test_stockfish:
+        binary = args.test_stockfish.resolve(strict=True)
+        if binary == args.engine:
+            parser.error("--test-stockfish requires a separate opponent binary")
+        args.opponent_engine = binary
+        settings["test_stockfish"] = {
+            "opponent_engine": str(binary),
+            "opponent_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+            "engine_sha256": hashlib.sha256(args.engine.read_bytes()).hexdigest(),
+            "nodes": STOCKFISH_TEST_NODES,
+            "opponent_nodes": STOCKFISH_TEST_OPPONENT_NODES,
+            "int8": "STOCKFISH_RL_INT8" in os.environ,
+            "full_refresh": "STOCKFISH_RL_FULL_REFRESH" in os.environ,
+        }
     if args.opponent_nodes is not None:
         settings["opponent_nodes"] = args.opponent_nodes
     if args.match_int8:
         settings["match_int8"] = True
     settings_path = args.run / "settings.json"
-    if settings_path.exists() and settings != json.loads(settings_path.read_text()):
-        parser.error("Settings changed. Use a different --run directory.")
+    if settings_path.exists():
+        previous_settings = json.loads(settings_path.read_text())
+        if settings != previous_settings:
+            prior_mode = {key: value for key, value in settings.items() if key != "test_stockfish"}
+            if not args.test_stockfish or prior_mode != previous_settings:
+                parser.error("Settings changed. Use a different --run directory.")
+            print("Switching future checkpoint tests to Stockfish dev", flush=True)
     atomic_json(settings_path, settings)
 
     if args.match:
@@ -399,6 +427,19 @@ def main():
             }, temporary)
             temporary.replace(checkpoint)
         export(net, weights(number))
+        if args.test_stockfish:
+            print(f"Round {number}: testing against Stockfish at 4000:400 nodes", flush=True)
+            match = games(round_dir / "evaluation-stockfish", args, weights(number), None,
+                          2 * args.pairs, args.seed + 800000000, paired=True)
+            metrics["stockfish_match"] = {
+                "nodes": STOCKFISH_TEST_NODES,
+                "opponent_nodes": STOCKFISH_TEST_OPPONENT_NODES,
+                **match_summary(match),
+            }
+            atomic_json(report, metrics)
+            print(report.read_text(), flush=True)
+            continue
+
         previous_round = number - 1
         print(f"Round {number}: testing against round {previous_round}", flush=True)
         match = games(round_dir / "evaluation-previous", args, weights(number),

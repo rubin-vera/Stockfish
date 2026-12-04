@@ -8,6 +8,10 @@
 #include <iostream>
 #include <string>
 
+#if defined(__AVX2__)
+    #include <immintrin.h>
+#endif
+
 #include "bitboard.h"
 #include "position.h"
 
@@ -107,17 +111,52 @@ struct Model {
         return first;
     }
 
-    Value evaluate(const Position& pos) const {
-        static const bool useFullRefresh = std::getenv("STOCKFISH_RL_FULL_REFRESH") != nullptr;
-        const bool flipped = pos.side_to_move() == BLACK;
-        auto first = useFullRefresh ? full_refresh(pos, flipped) : incremental(pos, flipped);
+    void accumulate_hidden(const std::array<float, Width>& first,
+                           std::array<float, Width>& sums) const {
+#if defined(__AVX2__)
+        std::array<int, Width> active{};
+        int count = 0;
+        for (int in = 0; in < Width; ++in)
+            if (first[in] != 0.0f)
+                active[count++] = in;
 
-        for (float& x : first)
-            x = std::clamp(x, 0.0f, 1.0f);
-
+        // Keep 64 output sums in registers while visiting nonzero inputs.
+        for (int out = 0; out < Width; out += 64)
+        {
+            __m256 sum0 = _mm256_setzero_ps();
+            __m256 sum1 = _mm256_setzero_ps();
+            __m256 sum2 = _mm256_setzero_ps();
+            __m256 sum3 = _mm256_setzero_ps();
+            __m256 sum4 = _mm256_setzero_ps();
+            __m256 sum5 = _mm256_setzero_ps();
+            __m256 sum6 = _mm256_setzero_ps();
+            __m256 sum7 = _mm256_setzero_ps();
+            for (int i = 0; i < count; ++i)
+            {
+                const int in = active[i];
+                const float* row = hiddenByInput[in].data() + out;
+                const __m256 x = _mm256_set1_ps(first[in]);
+                sum0 = _mm256_add_ps(sum0, _mm256_mul_ps(x, _mm256_loadu_ps(row + 0)));
+                sum1 = _mm256_add_ps(sum1, _mm256_mul_ps(x, _mm256_loadu_ps(row + 8)));
+                sum2 = _mm256_add_ps(sum2, _mm256_mul_ps(x, _mm256_loadu_ps(row + 16)));
+                sum3 = _mm256_add_ps(sum3, _mm256_mul_ps(x, _mm256_loadu_ps(row + 24)));
+                sum4 = _mm256_add_ps(sum4, _mm256_mul_ps(x, _mm256_loadu_ps(row + 32)));
+                sum5 = _mm256_add_ps(sum5, _mm256_mul_ps(x, _mm256_loadu_ps(row + 40)));
+                sum6 = _mm256_add_ps(sum6, _mm256_mul_ps(x, _mm256_loadu_ps(row + 48)));
+                sum7 = _mm256_add_ps(sum7, _mm256_mul_ps(x, _mm256_loadu_ps(row + 56)));
+            }
+            _mm256_storeu_ps(sums.data() + out + 0, sum0);
+            _mm256_storeu_ps(sums.data() + out + 8, sum1);
+            _mm256_storeu_ps(sums.data() + out + 16, sum2);
+            _mm256_storeu_ps(sums.data() + out + 24, sum3);
+            _mm256_storeu_ps(sums.data() + out + 32, sum4);
+            _mm256_storeu_ps(sums.data() + out + 40, sum5);
+            _mm256_storeu_ps(sums.data() + out + 48, sum6);
+            _mm256_storeu_ps(sums.data() + out + 56, sum7);
+        }
+#else
         // Adjacent outputs are independent, so the inner loop can use SIMD
         // without changing the input summation order for each output.
-        std::array<float, Width> sums{};
         for (int in = 0; in < Width; ++in)
         {
             const float activation = first[in];
@@ -127,6 +166,19 @@ struct Model {
             for (int out = 0; out < Width; ++out)
                 sums[out] += activation * row[out];
         }
+#endif
+    }
+
+    Value evaluate(const Position& pos) const {
+        static const bool useFullRefresh = std::getenv("STOCKFISH_RL_FULL_REFRESH") != nullptr;
+        const bool flipped = pos.side_to_move() == BLACK;
+        auto first = useFullRefresh ? full_refresh(pos, flipped) : incremental(pos, flipped);
+
+        for (float& x : first)
+            x = std::clamp(x, 0.0f, 1.0f);
+
+        std::array<float, Width> sums{};
+        accumulate_hidden(first, sums);
 
         float score = outputBias;
         for (int out = 0; out < Width; ++out)

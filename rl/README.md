@@ -76,3 +76,16 @@ The first checkpoint is the one whose score and Elo are reported. The
 points. The confidence interval resamples complete pairs, and the Elo point
 estimate is the standard logistic conversion of the game score. Incomplete
 pairs are excluded and counted separately. Re-run the same command to resume.
+
+## Book starts for self-play
+
+For a new experiment, add `--training-book books/UHO_Lichess_4852_v1.epd`.
+Self-play draws a new, seeded sample of distinct positions each round and
+plays one game per position. Game logs save the starting FEN, and training
+derives labels from the final result. Set `--seed` to reproduce the opening
+draws. Keep the run directory and settings to resume. The training book's
+SHA-256 is stored in the run settings.
+
+`--book` still selects the evaluation book independently. You can use the
+same EPD file for both options, with separate sampling seeds. Use a separate,
+non-overlapping book for a strictly held-out strength test.

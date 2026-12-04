@@ -66,7 +66,8 @@ def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies
             other = start_engine(stack, binary, opponent, False if match_int8 else None)
         for game_id in ids:
             prefix = []
-            fen = starts[game_id // 2] if starts else None
+            opening_id = game_id // 2 if paired else game_id
+            fen = starts[opening_id] if starts else None
             if fen:
                 board = chess.Board(fen)
             else:
@@ -125,7 +126,8 @@ def games(folder, args, net, opponent, count, seed, paired=False):
     records = {r["id"]: r for path in paths for r in read_records(path)}
     missing = sorted(set(range(count)) - records.keys())
     if missing:
-        starts = sample_openings(args.book, count // 2, seed) if paired and args.book else None
+        book = args.book if paired else args.training_book
+        starts = sample_openings(book, count // 2 if paired else count, seed) if book is not None else None
         with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             pending = [
                 pool.submit(play_shard, path, args.engine, net, opponent, args.nodes,
@@ -172,7 +174,7 @@ def examples(records):
         outcome = record["result"]
         if outcome == "*":
             continue
-        board = chess.Board()
+        board = chess.Board(record["fen"]) if "fen" in record else chess.Board()
         for move in record["prefix"]:
             board.push_uci(move)
         for ply, move in enumerate(record["moves"]):
@@ -257,11 +259,14 @@ def main():
     parser.add_argument("--max-plies", type=int, default=512)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--book", type=Path, help="EPD opening book for evaluation only")
+    parser.add_argument("--training-book", type=Path, help="EPD opening book for self-play only")
     parser.add_argument("--match", nargs=2, type=Path, metavar=("NEW", "OPPONENT"),
                         help="Play a standalone match instead of training")
     parser.add_argument("--match-int8", action="store_true",
                         help="Use int8 for the first engine and FP32 for its opponent")
     args = parser.parse_args()
+    if args.training_book and args.match:
+        parser.error("--training-book is only used for training")
     if args.match_int8 and not args.match:
         parser.error("--match-int8 requires --match")
     if min(args.rounds, args.games, args.pairs, args.nodes, args.workers, args.max_plies) < 1:
@@ -270,13 +275,21 @@ def main():
     args.run = args.run.resolve()
     args.run.mkdir(parents=True, exist_ok=True)
     settings = {k: v for k, v in vars(args).items()
-                if k not in {"rounds", "engine", "run", "book", "match", "match_int8"}}
+                if k not in {"rounds", "engine", "run", "book", "training_book", "match", "match_int8"}}
     settings["engine"] = str(args.engine)
-    book = args.book.read_bytes() if args.book else None
-    if book is not None:
-        settings["book_sha256"] = hashlib.sha256(book).hexdigest()
-    args.book = book.splitlines() if book is not None else None
-    del book
+    loaded_books = {}
+    for option in ("book", "training_book"):
+        path = getattr(args, option)
+        if path is None:
+            continue
+        path = path.resolve(strict=True)
+        if path not in loaded_books:
+            raw = path.read_bytes()
+            loaded_books[path] = (hashlib.sha256(raw).hexdigest(), raw.splitlines())
+            del raw
+        digest, positions = loaded_books[path]
+        settings[f"{option}_sha256"] = digest
+        setattr(args, option, positions)
     if args.match:
         args.match = [weight.resolve(strict=True) for weight in args.match]
         settings["match"] = [

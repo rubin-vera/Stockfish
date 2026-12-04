@@ -89,3 +89,19 @@ SHA-256 is stored in the run settings.
 `--book` still selects the evaluation book independently. You can use the
 same EPD file for both options, with separate sampling seeds. Use a separate,
 non-overlapping book for a strictly held-out strength test.
+
+## Play against an official Stockfish binary
+
+Build or download an official Stockfish executable separately, with its default
+network. To compare at equal nodes using color-reversed UHO openings:
+
+```sh
+STOCKFISH_RL_INT8=1 .venv/bin/python -u rl/run.py --engine src/stockfish \
+  --match-stockfish runs/experiment/net-020.bin "$HOME/Stockfish-dev/src/stockfish" \
+  --run runs/match-vs-stockfish-dev --book books/UHO_Lichess_4852_v1.epd \
+  --pairs 500 --nodes 4000 --workers 8 --seed 20261204
+```
+
+The custom evaluator plays first in the report. The official opponent uses its
+own default network. The run settings pin both executable hashes, the custom
+checkpoint, and the book for resume. A sweep leaves the Elo estimate undefined.

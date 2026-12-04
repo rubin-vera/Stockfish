@@ -20,7 +20,7 @@ constexpr int Scale  = 600;
 struct Model {
     std::array<std::array<float, Width>, Inputs> input;
     std::array<float, Width> inputBias;
-    std::array<std::array<float, Width>, Width> hidden;
+    std::array<std::array<float, Width>, Width> hiddenByInput;
     std::array<float, Width> hiddenBias;
     std::array<float, Width> output;
     float outputBias;
@@ -35,7 +35,8 @@ struct Model {
         read(magic);
         read(input);
         read(inputBias);
-        read(hidden);
+        std::array<std::array<float, Width>, Width> hiddenOnDisk;
+        read(hiddenOnDisk);
         read(hiddenBias);
         read(output);
         read(outputBias);
@@ -44,6 +45,9 @@ struct Model {
             std::cerr << "Invalid STOCKFISH_RL_WEIGHTS (expected a SFRL128 checkpoint)\n";
             std::exit(EXIT_FAILURE);
         }
+        for (int out = 0; out < Width; ++out)
+            for (int in = 0; in < Width; ++in)
+                hiddenByInput[in][out] = hiddenOnDisk[out][in];
     }
 
     struct PerspectiveCache {
@@ -111,14 +115,22 @@ struct Model {
         for (float& x : first)
             x = std::clamp(x, 0.0f, 1.0f);
 
-        float score = outputBias;
-        for (int i = 0; i < Width; ++i)
+        // Adjacent outputs are independent, so the inner loop can use SIMD
+        // without changing the input summation order for each output.
+        std::array<float, Width> sums{};
+        for (int in = 0; in < Width; ++in)
         {
-            float sum = 0.0f;
-            for (int j = 0; j < Width; ++j)
-                sum += first[j] * hidden[i][j];
-            score += std::clamp(sum + hiddenBias[i], 0.0f, 1.0f) * output[i];
+            const float activation = first[in];
+            if (activation == 0.0f)
+                continue;
+            const auto& row = hiddenByInput[in];
+            for (int out = 0; out < Width; ++out)
+                sums[out] += activation * row[out];
         }
+
+        float score = outputBias;
+        for (int out = 0; out < Width; ++out)
+            score += std::clamp(sums[out] + hiddenBias[out], 0.0f, 1.0f) * output[out];
         return Value(std::lround(Scale * std::clamp(score, -3.0f, 3.0f)));
     }
 };

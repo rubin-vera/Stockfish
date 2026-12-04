@@ -46,3 +46,33 @@ Set STOCKFISH_RL_FULL_REFRESH=1 for an A/B throughput benchmark. Both modes
 require STOCKFISH_RL_WEIGHTS to point to the same exported checkpoint when
 launching the engine directly. Leave the variable for full refresh unset in
 normal training.
+
+## Opening-book tests and direct checkpoint matches
+
+Use the pinned Fishtest UHO book with Python's standard library:
+
+```sh
+python3 -c 'from urllib.request import urlretrieve; urlretrieve("https://raw.githubusercontent.com/official-stockfish/books/37751b08db745aa02babfa74056dd1168b9da803/UHO_Lichess_4852_v1.epd.zip", "uho.zip")'
+python3 -m zipfile -e uho.zip books
+```
+
+For a new training run, add `--book books/UHO_Lichess_4852_v1.epd`. Self-play
+still starts with six random plies. Book settings are recorded by SHA-256 and
+are fixed per run directory. Use the same seed and book for corresponding
+matches. Each match draws distinct legal, non-terminal EPD positions and
+plays two games per opening with colors reversed.
+
+To compare two saved checkpoints without generating training games:
+
+```sh
+.venv/bin/python rl/run.py --engine src/stockfish \
+  --match runs/002-4k-persistent-adam/net-020.bin runs/001-1k-persistent-adam/net-020.bin \
+  --run runs/match-4k-vs-1k-r20-uho --book books/UHO_Lichess_4852_v1.epd \
+  --pairs 500 --nodes 1000 --workers 8
+```
+
+The first checkpoint is the one whose score and Elo are reported. The
+`pentanomial` array lists the counts of pairs scoring 0, 0.5, 1, 1.5 and 2
+points. The confidence interval resamples complete pairs, and the Elo point
+estimate is the standard logistic conversion of the game score. Incomplete
+pairs are excluded and counted separately. Re-run the same command to resume.

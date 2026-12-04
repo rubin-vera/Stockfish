@@ -5,6 +5,7 @@ import multiprocessing
 import sys
 import time
 import concurrent.futures
+import hashlib
 import json
 import math
 import os
@@ -24,24 +25,59 @@ def start_engine(stack, binary, weights):
     return engine
 
 
-def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies):
+def sample_openings(book, count, seed):
+    rng = random.Random(seed)
+    remaining = len(book)
+    swaps = {}
+    selected = []
+    seen = set()
+    while remaining and len(selected) < count:
+        index = rng.randrange(remaining)
+        row = book[swaps.get(index, index)]
+        remaining -= 1
+        last = swaps.pop(remaining, remaining)
+        if index != remaining:
+            swaps[index] = last
+        fields = row.split(None, 4)
+        if len(fields) < 4 or row.lstrip().startswith(b"#"):
+            continue
+        try:
+            epd = b" ".join(fields[:4]).decode("ascii").split(";")[0]
+            board = chess.Board(epd + " 0 1")
+        except ValueError:
+            continue
+        fen = board.fen()
+        if fen not in seen and board.is_valid() and not board.is_game_over():
+            seen.add(fen)
+            selected.append(fen)
+    if len(selected) < count:
+        raise ValueError(f"Opening book has only {len(selected)} usable distinct positions, need {count}")
+    return selected
+
+
+def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies, starts):
     with ExitStack() as stack:
         primary = start_engine(stack, binary, net)
         other = start_engine(stack, binary, opponent) if opponent != net else primary
         for game_id in ids:
-            opening = random.Random(seed + (game_id // 2 if paired else game_id))
-            while True:
-                board = chess.Board()
-                prefix = []
-                for _ in range(6):
-                    legal = list(board.legal_moves)
-                    if not legal:
+            prefix = []
+            fen = starts[game_id // 2] if starts else None
+            if fen:
+                board = chess.Board(fen)
+            else:
+                opening = random.Random(seed + (game_id // 2 if paired else game_id))
+                while True:
+                    board = chess.Board()
+                    prefix.clear()
+                    for _ in range(6):
+                        legal = list(board.legal_moves)
+                        if not legal:
+                            break
+                        move = opening.choice(legal)
+                        prefix.append(move.uci())
+                        board.push(move)
+                    if len(prefix) == 6 and not board.is_game_over():
                         break
-                    move = opening.choice(legal)
-                    prefix.append(move.uci())
-                    board.push(move)
-                if len(prefix) == 6 and not board.is_game_over():
-                    break
 
             moves = []
             token = object()
@@ -58,6 +94,8 @@ def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies
 
             yield_record = dict(id=game_id, prefix=prefix, moves=moves,
                                 result=outcome.result() if outcome else "*")
+            if fen:
+                yield_record["fen"] = fen
             # Each worker owns its shard file. Completed games survive interruption.
             with path.open("a", encoding="utf-8") as file:
                 file.write(json.dumps(yield_record) + "\n")
@@ -82,10 +120,11 @@ def games(folder, args, net, opponent, count, seed, paired=False):
     records = {r["id"]: r for path in paths for r in read_records(path)}
     missing = sorted(set(range(count)) - records.keys())
     if missing:
+        starts = sample_openings(args.book, count // 2, seed) if paired and args.book else None
         with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             pending = [
                 pool.submit(play_shard, path, args.engine, net, opponent, args.nodes,
-                            seed, missing[i::args.workers], paired, args.max_plies)
+                            seed, missing[i::args.workers], paired, args.max_plies, starts)
                 for i, path in enumerate(paths) if missing[i::args.workers]
             ]
             for future in concurrent.futures.as_completed(pending):
@@ -167,6 +206,7 @@ def train(net, records, seed, optimizer):
 
 def match_summary(records):
     pairs = []
+    pentanomial = [0] * 5
     wins = draws = losses = 0
     for i in range(0, len(records), 2):
         results = [records[i]["result"], records[i + 1]["result"]]
@@ -177,9 +217,12 @@ def match_summary(records):
         wins += scores.count(1)
         draws += scores.count(0.5)
         losses += scores.count(0)
-        pairs.append(statistics.mean(scores))
+        pair_points = sum(scores)
+        pentanomial[int(2 * pair_points)] += 1
+        pairs.append(pair_points / 2)
     summary = dict(wins=wins, draws=draws, losses=losses, pairs=len(pairs),
-                   excluded_pairs=len(records) // 2 - len(pairs))
+                   excluded_pairs=len(records) // 2 - len(pairs),
+                   pentanomial=pentanomial)
     if pairs:
         score = statistics.mean(pairs)
         summary["score"] = score
@@ -208,18 +251,42 @@ def main():
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-plies", type=int, default=512)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--book", type=Path, help="EPD opening book for evaluation only")
+    parser.add_argument("--match", nargs=2, type=Path, metavar=("NEW", "OPPONENT"),
+                        help="Play a standalone match instead of training")
     args = parser.parse_args()
     if min(args.rounds, args.games, args.pairs, args.nodes, args.workers, args.max_plies) < 1:
         parser.error("Counts and limits must be positive")
     args.engine = args.engine.resolve(strict=True)
     args.run = args.run.resolve()
     args.run.mkdir(parents=True, exist_ok=True)
-    settings = {k: v for k, v in vars(args).items() if k not in {"rounds", "engine", "run"}}
+    settings = {k: v for k, v in vars(args).items()
+                if k not in {"rounds", "engine", "run", "book", "match"}}
     settings["engine"] = str(args.engine)
+    book = args.book.read_bytes() if args.book else None
+    if book is not None:
+        settings["book_sha256"] = hashlib.sha256(book).hexdigest()
+    args.book = book.splitlines() if book is not None else None
+    del book
+    if args.match:
+        args.match = [weight.resolve(strict=True) for weight in args.match]
+        settings["match"] = [
+            {"path": str(weight), "sha256": hashlib.sha256(weight.read_bytes()).hexdigest()}
+            for weight in args.match
+        ]
     settings_path = args.run / "settings.json"
     if settings_path.exists() and settings != json.loads(settings_path.read_text()):
         parser.error("Settings changed. Use a different --run directory.")
     atomic_json(settings_path, settings)
+
+    if args.match:
+        print(f"Playing {args.pairs} opening pairs", flush=True)
+        records = games(args.run / "evaluation", args, *args.match,
+                        2 * args.pairs, args.seed, paired=True)
+        report = args.run / "report.json"
+        atomic_json(report, match_summary(records))
+        print(report.read_text(), end="")
+        return
 
     import torch
     torch.set_num_threads(min(4, args.workers))

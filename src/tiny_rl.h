@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -169,11 +172,37 @@ struct Model {
 #endif
     }
 
-    Value evaluate(const Position& pos) const {
-        static const bool useFullRefresh = std::getenv("STOCKFISH_RL_FULL_REFRESH") != nullptr;
+    struct Profile {
+        using Clock = std::chrono::steady_clock;
+        std::uint64_t calls = 0;
+        std::uint64_t samples = 0;
+        Clock::duration firstLayer{};
+        Clock::duration denseAndOutput{};
+
+        ~Profile() {
+            if (samples == 0)
+                return;
+            using Nanoseconds = std::chrono::duration<double, std::nano>;
+            std::fprintf(stderr,
+                         "TinyRL profile: calls=%llu samples=%llu first_layer_ns=%.1f "
+                         "dense_and_output_ns=%.1f\n",
+                         static_cast<unsigned long long>(calls),
+                         static_cast<unsigned long long>(samples),
+                         Nanoseconds(firstLayer).count() / samples,
+                         Nanoseconds(denseAndOutput).count() / samples);
+        }
+    };
+
+    template<bool Sample>
+    Value evaluate_position(const Position& pos, bool useFullRefresh, Profile* profile) const {
+        Profile::Clock::time_point start, afterFirst;
+        if constexpr (Sample)
+            start = Profile::Clock::now();
         const bool flipped = pos.side_to_move() == BLACK;
         auto first = useFullRefresh ? full_refresh(pos, flipped) : incremental(pos, flipped);
 
+        if constexpr (Sample)
+            afterFirst = Profile::Clock::now();
         for (float& x : first)
             x = std::clamp(x, 0.0f, 1.0f);
 
@@ -183,7 +212,26 @@ struct Model {
         float score = outputBias;
         for (int out = 0; out < Width; ++out)
             score += std::clamp(sums[out] + hiddenBias[out], 0.0f, 1.0f) * output[out];
-        return Value(std::lround(Scale * std::clamp(score, -3.0f, 3.0f)));
+        const Value value = Value(std::lround(Scale * std::clamp(score, -3.0f, 3.0f)));
+        if constexpr (Sample)
+        {
+            profile->firstLayer += afterFirst - start;
+            profile->denseAndOutput += Profile::Clock::now() - afterFirst;
+            ++profile->samples;
+        }
+        return value;
+    }
+
+    Value evaluate(const Position& pos) const {
+        static const bool useFullRefresh = std::getenv("STOCKFISH_RL_FULL_REFRESH") != nullptr;
+        static const bool profiling = std::getenv("STOCKFISH_RL_PROFILE") != nullptr;
+        if (profiling)
+        {
+            static thread_local Profile profile;
+            if ((profile.calls++ & 1023) == 0)
+                return evaluate_position<true>(pos, useFullRefresh, &profile);
+        }
+        return evaluate_position<false>(pos, useFullRefresh, nullptr);
     }
 };
 

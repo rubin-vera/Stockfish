@@ -63,7 +63,7 @@ def sample_openings(book, count, seed):
     return selected
 
 
-def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies, starts, match_int8, opponent_engine):
+def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies, starts, match_int8, opponent_engine, opponent_nodes):
     with ExitStack() as stack:
         primary = start_engine(stack, binary, net, True if match_int8 else None)
         other = primary
@@ -97,8 +97,10 @@ def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies
             primary_white = game_id % 2 == 0
             outcome = board.outcome(claim_draw=True)
             while outcome is None and len(moves) < max_plies:
-                engine = primary if board.turn == primary_white else other
-                move = engine.play(board, chess.engine.Limit(nodes=budget), game=token).move
+                primary_turn = board.turn == primary_white
+                engine = primary if primary_turn else other
+                nodes = budget if primary_turn or opponent_nodes is None else opponent_nodes
+                move = engine.play(board, chess.engine.Limit(nodes=nodes), game=token).move
                 if move is None:
                     raise RuntimeError("Stockfish returned no move in a live position")
                 moves.append(move.uci())
@@ -138,7 +140,7 @@ def games(folder, args, net, opponent, count, seed, paired=False):
         with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             pending = [
                 pool.submit(play_shard, path, args.engine, net, opponent, args.nodes,
-                            seed, missing[i::args.workers], paired, args.max_plies, starts, args.match_int8, args.opponent_engine)
+                            seed, missing[i::args.workers], paired, args.max_plies, starts, args.match_int8, args.opponent_engine, args.opponent_nodes)
                 for i, path in enumerate(paths) if missing[i::args.workers]
             ]
             for future in concurrent.futures.as_completed(pending):
@@ -274,7 +276,11 @@ def main():
                                help="Play a custom net against a separate stock binary")
     parser.add_argument("--match-int8", action="store_true",
                         help="Use int8 for the first engine and FP32 for its opponent")
+    parser.add_argument("--opponent-nodes", type=int,
+                        help="Nodes per move for the official Stockfish opponent")
     args = parser.parse_args()
+    if args.opponent_nodes is not None and (args.opponent_nodes < 1 or not args.match_stockfish):
+        parser.error("--opponent-nodes requires a positive count and --match-stockfish")
     if args.training_book and (args.match or args.match_stockfish):
         parser.error("--training-book is only used for training")
     if args.match_int8 and not args.match:
@@ -285,7 +291,7 @@ def main():
     args.run = args.run.resolve()
     args.run.mkdir(parents=True, exist_ok=True)
     settings = {k: v for k, v in vars(args).items()
-                if k not in {"rounds", "engine", "run", "book", "training_book", "match", "match_int8", "match_stockfish"}}
+                if k not in {"rounds", "engine", "run", "book", "training_book", "match", "match_int8", "match_stockfish", "opponent_nodes"}}
     settings["engine"] = str(args.engine)
     loaded_books = {}
     for option in ("book", "training_book"):
@@ -322,6 +328,8 @@ def main():
             "int8": "STOCKFISH_RL_INT8" in os.environ,
             "full_refresh": "STOCKFISH_RL_FULL_REFRESH" in os.environ,
         }
+    if args.opponent_nodes is not None:
+        settings["opponent_nodes"] = args.opponent_nodes
     if args.match_int8:
         settings["match_int8"] = True
     settings_path = args.run / "settings.json"

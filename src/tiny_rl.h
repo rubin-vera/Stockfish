@@ -31,6 +31,10 @@ struct Model {
     std::array<float, Width> hiddenBias;
     std::array<float, Width> output;
     float outputBias;
+#if defined(__AVX2__)
+    std::array<std::array<std::int8_t, Width>, Width> hiddenInt8;
+    std::array<float, Width> hiddenInt8Scale;
+#endif
 
     Model() {
         const char* path = std::getenv("STOCKFISH_RL_WEIGHTS");
@@ -55,6 +59,19 @@ struct Model {
         for (int out = 0; out < Width; ++out)
             for (int in = 0; in < Width; ++in)
                 hiddenByInput[in][out] = hiddenOnDisk[out][in];
+#if defined(__AVX2__)
+        for (int out = 0; out < Width; ++out)
+        {
+            float largest = 0.0f;
+            for (float weight : hiddenOnDisk[out])
+                largest = std::max(largest, std::abs(weight));
+
+            hiddenInt8Scale[out] = largest / (127.0f * 127.0f);
+            for (int in = 0; in < Width; ++in)
+                hiddenInt8[out][in] = largest == 0.0f ? 0 : static_cast<std::int8_t>(
+                    std::lround(127.0f * (hiddenOnDisk[out][in] / largest)));
+        }
+#endif
     }
 
     struct PerspectiveCache {
@@ -172,6 +189,47 @@ struct Model {
 #endif
     }
 
+#if defined(__AVX2__)
+    void accumulate_hidden_int8(const std::array<float, Width>& first,
+                                std::array<float, Width>& sums) const {
+        std::array<std::uint8_t, Width> activations;
+        const __m256 scale = _mm256_set1_ps(127.0f);
+        for (int in = 0; in < Width; in += 16)
+        {
+            const auto a = _mm256_cvtps_epi32(_mm256_mul_ps(scale, _mm256_loadu_ps(first.data() + in)));
+            const auto b = _mm256_cvtps_epi32(_mm256_mul_ps(scale, _mm256_loadu_ps(first.data() + in + 8)));
+            const auto low = _mm_packs_epi32(_mm256_castsi256_si128(a), _mm256_extracti128_si256(a, 1));
+            const auto high = _mm_packs_epi32(_mm256_castsi256_si128(b), _mm256_extracti128_si256(b, 1));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(activations.data() + in),
+                             _mm_packus_epi16(low, high));
+        }
+
+        const auto load = [](const auto* bytes) {
+            return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(bytes));
+        };
+        const __m256i a0 = load(activations.data());
+        const __m256i a1 = load(activations.data() + 32);
+        const __m256i a2 = load(activations.data() + 64);
+        const __m256i a3 = load(activations.data() + 96);
+        const __m256i ones = _mm256_set1_epi16(1);
+        const auto dot = [&](const __m256i a, const std::int8_t* weights) {
+            // 2 * 127 * 127 fits in int16, so maddubs cannot saturate.
+            return _mm256_madd_epi16(_mm256_maddubs_epi16(a, load(weights)), ones);
+        };
+        for (int out = 0; out < Width; ++out)
+        {
+            const auto* row = hiddenInt8[out].data();
+            const auto sum = _mm256_add_epi32(
+                _mm256_add_epi32(dot(a0, row), dot(a1, row + 32)),
+                _mm256_add_epi32(dot(a2, row + 64), dot(a3, row + 96)));
+            auto lanes = _mm_add_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+            lanes = _mm_hadd_epi32(lanes, lanes);
+            lanes = _mm_hadd_epi32(lanes, lanes);
+            sums[out] = static_cast<float>(_mm_cvtsi128_si32(lanes)) * hiddenInt8Scale[out];
+        }
+    }
+#endif
+
     struct Profile {
         using Clock = std::chrono::steady_clock;
         std::uint64_t calls = 0;
@@ -207,7 +265,13 @@ struct Model {
             x = std::clamp(x, 0.0f, 1.0f);
 
         std::array<float, Width> sums{};
-        accumulate_hidden(first, sums);
+#if defined(__AVX2__)
+        static const bool useInt8 = std::getenv("STOCKFISH_RL_INT8") != nullptr;
+        if (useInt8)
+            accumulate_hidden_int8(first, sums);
+        else
+#endif
+            accumulate_hidden(first, sums);
 
         float score = outputBias;
         for (int out = 0; out < Width; ++out)

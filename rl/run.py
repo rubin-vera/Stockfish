@@ -17,10 +17,13 @@ from contextlib import ExitStack
 import chess
 import chess.engine
 
-def start_engine(stack, binary, weights):
-    engine = stack.enter_context(chess.engine.SimpleEngine.popen_uci(
-        str(binary), env={**os.environ, "STOCKFISH_RL_WEIGHTS": str(weights)}
-    ))
+def start_engine(stack, binary, weights, int8=None):
+    env = {**os.environ, "STOCKFISH_RL_WEIGHTS": str(weights)}
+    if int8 is not None:
+        env.pop("STOCKFISH_RL_INT8", None)
+        if int8:
+            env["STOCKFISH_RL_INT8"] = "1"
+    engine = stack.enter_context(chess.engine.SimpleEngine.popen_uci(str(binary), env=env))
     engine.configure({"Threads": 1, "Hash": 16})
     return engine
 
@@ -55,10 +58,12 @@ def sample_openings(book, count, seed):
     return selected
 
 
-def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies, starts):
+def play_shard(path, binary, net, opponent, budget, seed, ids, paired, max_plies, starts, match_int8):
     with ExitStack() as stack:
-        primary = start_engine(stack, binary, net)
-        other = start_engine(stack, binary, opponent) if opponent != net else primary
+        primary = start_engine(stack, binary, net, True if match_int8 else None)
+        other = primary
+        if opponent != net or match_int8:
+            other = start_engine(stack, binary, opponent, False if match_int8 else None)
         for game_id in ids:
             prefix = []
             fen = starts[game_id // 2] if starts else None
@@ -124,7 +129,7 @@ def games(folder, args, net, opponent, count, seed, paired=False):
         with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             pending = [
                 pool.submit(play_shard, path, args.engine, net, opponent, args.nodes,
-                            seed, missing[i::args.workers], paired, args.max_plies, starts)
+                            seed, missing[i::args.workers], paired, args.max_plies, starts, args.match_int8)
                 for i, path in enumerate(paths) if missing[i::args.workers]
             ]
             for future in concurrent.futures.as_completed(pending):
@@ -254,14 +259,18 @@ def main():
     parser.add_argument("--book", type=Path, help="EPD opening book for evaluation only")
     parser.add_argument("--match", nargs=2, type=Path, metavar=("NEW", "OPPONENT"),
                         help="Play a standalone match instead of training")
+    parser.add_argument("--match-int8", action="store_true",
+                        help="Use int8 for the first engine and FP32 for its opponent")
     args = parser.parse_args()
+    if args.match_int8 and not args.match:
+        parser.error("--match-int8 requires --match")
     if min(args.rounds, args.games, args.pairs, args.nodes, args.workers, args.max_plies) < 1:
         parser.error("Counts and limits must be positive")
     args.engine = args.engine.resolve(strict=True)
     args.run = args.run.resolve()
     args.run.mkdir(parents=True, exist_ok=True)
     settings = {k: v for k, v in vars(args).items()
-                if k not in {"rounds", "engine", "run", "book", "match"}}
+                if k not in {"rounds", "engine", "run", "book", "match", "match_int8"}}
     settings["engine"] = str(args.engine)
     book = args.book.read_bytes() if args.book else None
     if book is not None:
@@ -274,6 +283,8 @@ def main():
             {"path": str(weight), "sha256": hashlib.sha256(weight.read_bytes()).hexdigest()}
             for weight in args.match
         ]
+    if args.match_int8:
+        settings["match_int8"] = True
     settings_path = args.run / "settings.json"
     if settings_path.exists() and settings != json.loads(settings_path.read_text()):
         parser.error("Settings changed. Use a different --run directory.")

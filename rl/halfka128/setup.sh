@@ -29,4 +29,7 @@ cmake --build "$trainer/build" -j8
 cp "$trainer/build/libtraining_data_loader.so" "$trainer/"
 make -C "$root/engine/src" -j8 build ARCH=x86-64-avx2 EXTRACXXFLAGS=-DNNUE_EMBEDDING_OFF
 cp "$scripts/train.py" "$trainer/halfka_train.py"
+if [[ -f "$scripts/quantized_check.py" ]]; then
+    cp "$scripts/quantized_check.py" "$trainer/quantized_check.py"
+fi
 printf 'Ready. Trainer %s, engine %s\n' "$trainer/halfka_train.py" "$root/engine/src/stockfish"

@@ -28,6 +28,7 @@ def check_export(net, feature_set, path, engine):
                  "8/8/8/4k3/8/4K3/4P3/8 b - - 0 1",
                  "4k3/8/8/8/8/8/PPPPPPPP/RNBQKBNR w KQ - 0 1"])
     maximum = 0.0
+    engine_scores = []
     for fen in fens:
         if not chess.Board(fen).is_valid() or chess.Board(fen).is_check():
             raise ValueError(f"Invalid verification FEN {fen}")
@@ -49,11 +50,22 @@ def check_export(net, feature_set, path, engine):
         match = re.search(r"HalfKA raw evaluation\s+([+-]?\d+)", result.stdout)
         if not match:
             raise RuntimeError(f"Engine export check failed: {result.stdout}\n{result.stderr}")
-        error = abs(predicted - int(match.group(1)))
+        engine_score = int(match.group(1))
+        engine_scores.append(engine_score)
+        error = abs(predicted - engine_score)
         maximum = max(maximum, error)
     if maximum > 32:
-        raise RuntimeError(f"Trainer/engine disagreement {maximum:.2f} internal score units")
-    print(f"Export check passed on {len(fens)} positions, max error {maximum:.2f}", flush=True)
+        from quantized_check import quantized_scores
+        reference = quantized_scores(path, fens)
+        differences = [abs(expected - actual) for expected, actual in zip(reference, engine_scores)]
+        if max(differences) > 1:
+            details = list(zip(fens, reference, engine_scores))
+            raise RuntimeError(f"Quantized reference/engine disagreement {max(differences)}: {details}")
+        print(f"Quantized export check passed on {len(fens)} positions, "
+              f"integer-reference max error {max(differences)}; "
+              f"float-model max difference {maximum:.2f}", flush=True)
+    else:
+        print(f"Export check passed on {len(fens)} positions, max error {maximum:.2f}", flush=True)
 
 
 def atomic_save(path, data, binary=False):

@@ -188,7 +188,7 @@ def drive(args):
         if not (outcomes["1-0"] or outcomes["0-1"]):
             raise RuntimeError("No decisive games in this round's self-play")
         positions = pack(directory, previous_data, args, number, packer)
-        if positions < args.positions:
+        if not args.positions or positions < args.positions:
             print(f"Packed {positions:,} positions into full batches", flush=True)
         print(f"Round {number}: training {args.epochs} epochs of {positions:,} positions",
               flush=True)
@@ -221,7 +221,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--games", type=int, default=16_000)
     parser.add_argument("--nodes", type=int, default=8_000)
-    parser.add_argument("--positions", type=int, default=524_288)
+    parser.add_argument("--positions", type=int, default=524_288,
+                        help="Maximum positions per epoch. Use 0 to pack all eligible positions.")
     parser.add_argument("--pairs", type=int, default=500)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=2)
@@ -230,10 +231,12 @@ def main():
     parser.add_argument("--test-seed", type=int, default=20261204)
     parser.add_argument("--max-plies", type=int, default=512)
     args = parser.parse_args()
-    counts = (args.rounds, args.games, args.nodes, args.positions, args.pairs,
+    counts = (args.rounds, args.games, args.nodes, args.pairs,
               args.workers, args.epochs, args.max_plies)
-    if min(counts) < 1 or args.positions % BATCH or not 0 < args.lr < float("inf"):
-        parser.error("Use positive counts and LR, and a position count divisible by 256")
+    if min(counts) < 1 or not 0 < args.lr < float("inf"):
+        parser.error("Use positive counts and a positive finite learning rate")
+    if args.positions < 0 or args.positions % BATCH:
+        parser.error("--positions must be 0 (uncapped) or a positive multiple of 256")
     for path in (PYTHON, TRAINER / "train.py", args.engine, args.test_stockfish, args.book):
         if not path.is_file():
             parser.error(f"Missing required file {path}")

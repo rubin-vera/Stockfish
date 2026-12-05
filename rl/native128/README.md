@@ -60,3 +60,8 @@ execution. If a previous run already generated both binpacks, use
 `PILOT_DATA_DIR=path/to/prior-output bash rl/native128/pilot.sh new-output`
 to reuse them. Use the same POSITIONS value if the dataset was generated
 with a custom cap.
+
+The pilot explicitly sets both lambda schedule endpoints to zero. The pinned
+trainer initializes the endpoint defaults to 1 before command-line parsing,
+so setting only --lambda 0 is insufficient. Look for lambda=0.00000 in the
+training progress output.

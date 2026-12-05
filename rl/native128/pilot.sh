@@ -89,7 +89,7 @@ cd "$trainer"
     --accelerator cpu --threads "$threads" --num-workers 2 \
     --batch-size "$batch" --epoch-size "$positions" --max-epochs "$epochs" \
     --seed 42 --init-seed 42 --lr 0.001 --optimizer-name adamw --no-adamw-fused --gamma 1 \
-    --lambda 0 --jitter-lambda-sample 0 --jitter-lambda-batch 0 --lambda-cycle-delta 0 \
+    --lambda 0 --start-lambda 0 --end-lambda 0 --jitter-lambda-sample 0 --jitter-lambda-batch 0 --lambda-cycle-delta 0 \
     --no-filtered --no-wld-filtered --random-fen-skipping 0 \
     --early-fen-skipping -1 --soft-early-fen-skipping 0 \
     --network-save-period 0 --no-pin-memory --default-root-dir "$output"

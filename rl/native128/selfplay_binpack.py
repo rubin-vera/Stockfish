@@ -38,7 +38,7 @@ def positions(games):
             board.push_uci(uci)
 
 
-def write_binpack(packer, output, games, limit):
+def write_binpack(packer, output, games, limit, allow_short=False):
     temp = output.with_suffix(".binpack.tmp")
     count = 0
     try:
@@ -51,9 +51,10 @@ def write_binpack(packer, output, games, limit):
             process.stdin.close()
             if process.wait():
                 raise RuntimeError("Native binpack writer failed")
-        if count != limit or not temp.is_file() or temp.stat().st_size == 0:
+        if (not allow_short and count != limit) or not temp.is_file() or temp.stat().st_size == 0:
             raise ValueError(f"Need {limit} positions for {output.name}, produced {count}")
         temp.replace(output)
+        return count
     finally:
         temp.unlink(missing_ok=True)
 
@@ -64,6 +65,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--positions", type=int, default=32_768)
     parser.add_argument("--validation-positions", type=int, default=1_024)
+    parser.add_argument("--allow-short-train", action="store_true",
+                        help="Write all available training positions if fewer than the cap")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("rounds", nargs="+", type=Path)
     args = parser.parse_args()
@@ -76,7 +79,10 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     write_binpack(args.packer, args.output / "validation.binpack", games[:split],
                   args.validation_positions)
-    write_binpack(args.packer, args.output / "train.binpack", games[split:], args.positions)
+    count = write_binpack(args.packer, args.output / "train.binpack", games[split:],
+                          args.positions, allow_short=args.allow_short_train)
+    if args.allow_short_train:
+        print(count)
 
 
 if __name__ == "__main__":

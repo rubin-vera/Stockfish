@@ -130,12 +130,17 @@ def train(directory, previous, args, number, positions):
                "--no-filtered", "--no-wld-filtered", "--random-fen-skipping", "0",
                "--early-fen-skipping", "-1", "--soft-early-fen-skipping", "0",
                "--network-save-period", "0", "--no-pin-memory",
+               "--resume-from-checkpoint", warm_path,
                "--default-root-dir", attempt)
         candidate = attempt / "training_logs/version_0/checkpoints/last.ckpt"
         saved = load_checkpoint(candidate)
         if (saved["global_step"] != expected_steps
                 or "optimizer_state_dict" not in saved["state_dict"]):
-            raise RuntimeError(f"Incomplete training checkpoint in {attempt}")
+            raise RuntimeError(
+                f"Incomplete training checkpoint in {attempt}: expected {expected_steps} steps, "
+                f"got {saved['global_step']}; "
+                f"optimizer state present: {'optimizer_state_dict' in saved['state_dict']}"
+            )
         candidate.replace(checkpoint)
     finally:
         warm_path.unlink(missing_ok=True)
@@ -240,6 +245,7 @@ def main():
     config = {key: value for key, value in vars(args).items()
               if key not in {"rounds", "run", "book", "engine", "test_stockfish",
                              "opponent_engine"}}
+    config["checkpoint_resume"] = True
     for name, data in (("book", book), ("engine", args.engine.read_bytes()),
                        ("stockfish", args.opponent_engine.read_bytes())):
         config[name + "_sha256"] = hashlib.sha256(data).hexdigest()

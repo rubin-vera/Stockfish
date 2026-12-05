@@ -38,7 +38,12 @@ def check_export(net, feature_set, path, engine):
             nnue_dataset.destroy_sparse_batch(raw)
         commands = f"setoption name EvalFile value {path}\nposition fen {fen}\neval\nquit\n"
         result = subprocess.run([engine], input=commands, text=True, capture_output=True,
-                                check=True, timeout=60)
+                                check=False, timeout=60)
+        if result.returncode:
+            raise RuntimeError(
+                f"Engine exited {result.returncode} checking {path}:\n"
+                f"{result.stdout}\n{result.stderr}"
+            )
         match = re.search(r"HalfKA raw evaluation\s+([+-]?\d+)", result.stdout)
         if not match:
             raise RuntimeError(f"Engine export check failed: {result.stdout}\n{result.stderr}")
@@ -182,7 +187,7 @@ def main():
         initial = args.run / "net-000.nnue"
         net._clip_weights()
         with torch.no_grad():
-            initial.write_bytes(NNUEWriter(net, "HalfKA 128/16/16 initial", ft_compression="none").buf)
+            initial.write_bytes(NNUEWriter(net, "HalfKA 128/16/16 initial", ft_compression="leb128").buf)
         check_export(net, feature_set, initial, args.engine)
     for completed_epoch in range(1, start_epoch + 1):
         benchmark(args, completed_epoch)
@@ -222,7 +227,7 @@ def main():
         net._clip_weights()
         output = args.run / f"net-{epoch + 1:03d}.nnue"
         with torch.no_grad():
-            writer = NNUEWriter(net, "HalfKAv2_hm 128/16/16 BT6 raw Q supervised", ft_compression="none")
+            writer = NNUEWriter(net, "HalfKAv2_hm 128/16/16 BT6 raw Q supervised", ft_compression="leb128")
             temporary = output.with_suffix(".tmp.nnue")
             temporary.write_bytes(writer.buf)
             temporary.replace(output)

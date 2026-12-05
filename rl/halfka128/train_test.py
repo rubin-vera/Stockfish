@@ -66,6 +66,10 @@ def atomic_save(path, data, binary=False):
 
 
 
+def should_benchmark(args, epoch):
+    return epoch % args.test_every == 0 or epoch == args.epochs
+
+
 def benchmark(args, epoch):
     network = args.run / f"net-{epoch:03d}.nnue"
     folder = args.run / f"match-epoch-{epoch:03d}"
@@ -114,6 +118,8 @@ def prepare_benchmark(args):
             for block in iter(lambda: source.read(1048576), b""):
                 digest.update(block)
         settings[name + "_sha256"] = digest.hexdigest()
+    if args.test_every != 1:
+        settings["test_every"] = args.test_every
     path = args.run / "benchmark.json"
     if path.exists() and json.loads(path.read_text()) != settings:
         raise RuntimeError("Benchmark settings changed. Use a new run directory.")
@@ -143,9 +149,11 @@ def main():
     parser.add_argument("--opponent-nodes", type=int, default=400)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--test-seed", type=int, default=20261204)
+    parser.add_argument("--test-every", type=int, default=1,
+                        help="Benchmark every N epochs and at the final target epoch")
     args = parser.parse_args()
     if min(args.epochs, args.epoch_size, args.batch_size, args.threads, args.pairs,
-           args.test_nodes, args.opponent_nodes, args.workers) < 1:
+           args.test_nodes, args.opponent_nodes, args.workers, args.test_every) < 1:
         parser.error("Counts must be positive")
     if args.epoch_size % args.batch_size or not 0 < args.lr < math.inf or not 0 < args.gamma <= 1:
         parser.error("Use full batches, a positive LR, and 0 < gamma <= 1")
@@ -160,7 +168,7 @@ def main():
     config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()
               if k not in {"run", "epochs", "test_stockfish", "book", "match_runner",
                            "match_python", "pairs", "test_nodes", "opponent_nodes", "workers",
-                           "test_seed"}}
+                           "test_seed", "test_every"}}
     config["data_size"] = args.data.stat().st_size
     config["architecture"] = "HalfKAv2_hm^ 128/16/16 stacks=8 psqt=8"
     with args.data.open("rb") as source:
@@ -200,8 +208,9 @@ def main():
         with torch.no_grad(), redirect_stdout(io.StringIO()):
             initial.write_bytes(NNUEWriter(net, "HalfKA 128/16/16 initial", ft_compression="leb128").buf)
         check_export(net, feature_set, initial, args.engine)
-    for completed_epoch in range(1, start_epoch + 1):
-        benchmark(args, completed_epoch)
+    for completed_epoch in range(1, min(start_epoch, args.epochs) + 1):
+        if should_benchmark(args, completed_epoch):
+            benchmark(args, completed_epoch)
     if start_epoch >= args.epochs:
         print("Training and benchmarks completed", flush=True)
         return
@@ -249,7 +258,8 @@ def main():
                        steps=steps, lr=rate, seconds=round(time.monotonic()-before, 1), net=str(output))
         atomic_save(args.run / f"epoch-{epoch+1:03d}.json", summary)
         print(json.dumps(summary), flush=True)
-        benchmark(args, epoch + 1)
+        if should_benchmark(args, epoch + 1):
+            benchmark(args, epoch + 1)
     print("Training completed", flush=True)
 
 

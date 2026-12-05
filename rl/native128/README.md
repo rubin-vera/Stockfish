@@ -54,3 +54,9 @@ match runner. For the first test, use 500 paired UHO openings:
 
 The native engine reads .nnue weights through EvalFile. The older custom .bin
 checkpoints still use the tiny-engine runner path and require the tiny binary.
+
+If Python development headers are missing, the pilot uses PyTorch eager
+execution. If a previous run already generated both binpacks, use
+`PILOT_DATA_DIR=path/to/prior-output bash rl/native128/pilot.sh new-output`
+to reuse them. Use the same POSITIONS value if the dataset was generated
+with a custom cap.

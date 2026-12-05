@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# < 2 )); then
+if (( $# < 1 )) || { [[ -z ${PILOT_DATA_DIR:-} ]] && (( $# < 2 )); }; then
     echo "Usage: bash rl/native128/pilot.sh OUTPUT_DIR ROUND_DIR [ROUND_DIR ...]" >&2
+    echo "Or set PILOT_DATA_DIR to reuse populated train and validation binpacks." >&2
     exit 2
 fi
 
@@ -10,9 +11,18 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 output="$(realpath -m -- "$1")"
 shift
 rounds=()
-for round in "$@"; do
-    rounds+=("$(realpath -e -- "$round")")
-done
+data="$output"
+if [[ -n ${PILOT_DATA_DIR:-} ]]; then
+    data="$(realpath -e -- "$PILOT_DATA_DIR")"
+    if (( $# != 0 )) || [[ ! -s "$data/train.binpack" || ! -s "$data/validation.binpack" ]]; then
+        echo "PILOT_DATA_DIR requires both binpacks and no round arguments." >&2
+        exit 2
+    fi
+else
+    for round in "$@"; do
+        rounds+=("$(realpath -e -- "$round")")
+    done
+fi
 
 threads=${THREADS:-8}
 positions=${POSITIONS:-32768}
@@ -60,14 +70,22 @@ cmake -S "$trainer/data_loader/cpp" -B "$trainer/build" \
     -DCMAKE_BUILD_TYPE=Release -DLIB_COPY_DIR="$trainer"
 cmake --build "$trainer/build" --target training_data_loader -j"$threads"
 
-packer="$output/pack_outcomes"
-g++ -std=c++20 -O2 -DNDEBUG -march=native -I "$trainer/data_loader/cpp/lib" \
-    "$root/rl/native128/pack_outcomes.cpp" -o "$packer"
-"$py" "$root/rl/native128/selfplay_binpack.py" --packer "$packer" --output "$output" \
-    --positions "$positions" "${rounds[@]}"
+if [[ "$data" == "$output" ]]; then
+    packer="$output/pack_outcomes"
+    g++ -std=c++20 -O2 -DNDEBUG -march=native -I "$trainer/data_loader/cpp/lib" \
+        "$root/rl/native128/pack_outcomes.cpp" -o "$packer"
+    "$py" "$root/rl/native128/selfplay_binpack.py" --packer "$packer" --output "$output" \
+        --positions "$positions" "${rounds[@]}"
+else
+    printf 'Reusing binpacks from %s\n' "$data"
+fi
 
+if ! "$py" -c 'import pathlib,sys,sysconfig; sys.exit(not (pathlib.Path(sysconfig.get_path("include")) / "Python.h").is_file())'; then
+    echo "Python development headers are missing. Running PyTorch in eager mode."
+    export TORCH_COMPILE_DISABLE=1
+fi
 cd "$trainer"
-"$py" -u train.py "$output/train.binpack" "${features[@]}" \
+"$py" -u train.py "$data/train.binpack" "${features[@]}" \
     --accelerator cpu --threads "$threads" --num-workers 2 \
     --batch-size "$batch" --epoch-size "$positions" --max-epochs "$epochs" \
     --seed 42 --init-seed 42 --lr 0.001 --optimizer-name adamw --no-adamw-fused --gamma 1 \
@@ -79,7 +97,7 @@ cd "$trainer"
 checkpoint="$output/training_logs/version_0/checkpoints/last.ckpt"
 net="$output/native128.nnue"
 "$py" -u serialize.py "$checkpoint" "$net" "${features[@]}" --device cpu
-"$py" -u cross_check_eval.py --net "$net" --data "$output/validation.binpack" \
+"$py" -u cross_check_eval.py --net "$net" --data "$data/validation.binpack" \
     --engine "$root/src/stockfish" --device cpu --count 64 --max-error 5 "${features[@]}"
 
 printf 'Validated network: %s\n' "$net"

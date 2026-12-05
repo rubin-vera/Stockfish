@@ -1,5 +1,7 @@
 """CPU supervised training of HalfKAv2_hm 128/16/16 using raw BT6 Q labels."""
 import argparse
+from contextlib import redirect_stdout
+import io
 import fcntl
 import hashlib
 import json
@@ -125,7 +127,7 @@ def main():
     if start_epoch == 0:
         initial = args.run / "net-000.nnue"
         net._clip_weights()
-        with torch.no_grad():
+        with torch.no_grad(), redirect_stdout(io.StringIO()):
             initial.write_bytes(NNUEWriter(net, "HalfKA 128/16/16 initial", ft_compression="leb128").buf)
         check_export(net, feature_set, initial, args.engine)
     provider = nnue_dataset.SparseBatchProvider(feature_set.name, [str(args.data)], args.batch_size,
@@ -160,7 +162,7 @@ def main():
                 print(f"Epoch {epoch + 1}/{args.epochs} step {step + 1}/{steps} loss={total/(step+1):.6f} lr={rate:g}", flush=True)
         net._clip_weights()
         output = args.run / f"net-{epoch + 1:03d}.nnue"
-        with torch.no_grad():
+        with torch.no_grad(), redirect_stdout(io.StringIO()):
             writer = NNUEWriter(net, "HalfKAv2_hm 128/16/16 BT6 raw Q supervised", ft_compression="leb128")
             temporary = output.with_suffix(".tmp.nnue")
             temporary.write_bytes(writer.buf)

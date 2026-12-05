@@ -39,7 +39,7 @@ def check_export(net, feature_set, path, engine):
         commands = f"setoption name EvalFile value {path}\nposition fen {fen}\neval\nquit\n"
         result = subprocess.run([engine], input=commands, text=True, capture_output=True,
                                 check=True, timeout=60)
-        match = re.search(r"HalfKA raw evaluation\s+(-?\d+)", result.stdout)
+        match = re.search(r"HalfKA raw evaluation\s+([+-]?\d+)", result.stdout)
         if not match:
             raise RuntimeError(f"Engine export check failed: {result.stdout}\n{result.stderr}")
         error = abs(predicted - int(match.group(1)))

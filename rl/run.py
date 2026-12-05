@@ -287,7 +287,10 @@ def main():
                         help="Use int8 for the first engine and FP32 for its opponent")
     parser.add_argument("--opponent-nodes", type=int,
                         help="Nodes per move for the official Stockfish opponent")
+    parser.add_argument("--lr", type=float, help="Override the saved Adam learning rate for future rounds")
     args = parser.parse_args()
+    if args.lr is not None and (not math.isfinite(args.lr) or args.lr <= 0 or args.match or args.match_stockfish):
+        parser.error("--lr requires a positive finite rate and a training run")
     if args.opponent_nodes is not None and (args.opponent_nodes < 1 or not args.match_stockfish):
         parser.error("--opponent-nodes requires a positive count and --match-stockfish")
     if args.training_book and (args.match or args.match_stockfish):
@@ -300,7 +303,7 @@ def main():
     args.run = args.run.resolve()
     args.run.mkdir(parents=True, exist_ok=True)
     settings = {k: v for k, v in vars(args).items()
-                if k not in {"rounds", "engine", "run", "book", "training_book", "match", "match_int8", "match_stockfish", "opponent_nodes", "test_stockfish"}}
+                if k not in {"rounds", "engine", "run", "book", "training_book", "match", "match_int8", "match_stockfish", "opponent_nodes", "test_stockfish", "lr"}}
     settings["engine"] = str(args.engine)
     loaded_books = {}
     for option in ("book", "training_book"):
@@ -356,13 +359,21 @@ def main():
     if args.match_int8:
         settings["match_int8"] = True
     settings_path = args.run / "settings.json"
-    if settings_path.exists():
-        previous_settings = json.loads(settings_path.read_text())
-        if settings != previous_settings:
-            prior_mode = {key: value for key, value in settings.items() if key != "test_stockfish"}
-            if not args.test_stockfish or prior_mode != previous_settings:
+    previous_settings = json.loads(settings_path.read_text()) if settings_path.exists() else None
+    if previous_settings is not None:
+        prior_mode = {key: value for key, value in previous_settings.items() if key != "lr"}
+        if settings != prior_mode:
+            if not args.test_stockfish or {key: value for key, value in settings.items()
+                                          if key != "test_stockfish"} != prior_mode:
                 parser.error("Settings changed. Use a different --run directory.")
             print("Switching future checkpoint tests to Stockfish dev", flush=True)
+        if args.lr is None:
+            args.lr = previous_settings.get("lr")
+        elif args.lr != previous_settings.get("lr", 0.001):
+            print(f"Adam learning rate for future training rounds: {args.lr:g}", flush=True)
+    if args.lr is not None:
+        settings["lr"] = args.lr
+    learning_rate = args.lr if args.lr is not None else 0.001
     atomic_json(settings_path, settings)
 
     if args.match:
@@ -401,7 +412,7 @@ def main():
             net.load_state_dict(saved["state"])
             metrics = saved["metrics"]
         else:
-            optimizer = torch.optim.Adam(net.parameters(), lr=0.001)
+            optimizer = torch.optim.Adam(net.parameters(), lr=learning_rate)
             if number > 1:
                 previous = args.run / f"round-{number - 1:03}" / "model.pt"
                 previous_state = torch.load(previous, map_location="cpu", weights_only=True)
@@ -409,6 +420,9 @@ def main():
                 if "optimizer" in previous_state:
                     optimizer.load_state_dict(previous_state["optimizer"])
                     print("Restored Adam state from the previous round", flush=True)
+            for group in optimizer.param_groups:
+                group["lr"] = learning_rate
+            print(f"Adam learning rate: {learning_rate:g}", flush=True)
             replay = []
             if number > 1:
                 previous_games = args.run / f"round-{number - 1:03}" / "selfplay"
@@ -418,7 +432,8 @@ def main():
                       for result in ("1-0", "0-1", "1/2-1/2", "*")}
             print(f"Self-play outcomes: {counts}", flush=True)
             sample_count, loss = train(net, fresh + replay, args.seed + number, optimizer)
-            metrics = dict(selfplay=counts, samples=sample_count, training_loss=loss)
+            metrics = dict(selfplay=counts, samples=sample_count, training_loss=loss,
+                           learning_rate=learning_rate)
             temporary = checkpoint.with_suffix(".tmp")
             torch.save({
                 "state": net.state_dict(),

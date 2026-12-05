@@ -93,8 +93,17 @@ def benchmark(args, epoch):
 
 
 def prepare_benchmark(args):
-    for name in ("test_stockfish", "book", "match_runner", "match_python"):
+    for name in ("test_stockfish", "book", "match_runner"):
         setattr(args, name, getattr(args, name).resolve(strict=True))
+    # Python detects its virtual environment from the invocation path.
+    args.match_python = args.match_python.expanduser().absolute()
+    if not args.match_python.is_file():
+        raise FileNotFoundError(args.match_python)
+    subprocess.run([
+        args.match_python, "-c",
+        "import chess, chess.engine; "
+        "assert hasattr(chess.Board, 'outcome'), 'Match runner needs current python-chess'",
+    ], check=True)
     settings = {name: getattr(args, name) for name in
                 ("pairs", "test_nodes", "opponent_nodes", "workers", "test_seed")}
     for name in ("engine", "test_stockfish", "book", "match_runner"):

@@ -245,11 +245,19 @@ class AffineTransformSparseInput {
                 vec_add_dpbusd_32(acc[k], in, col[k]);
         }
     #else
-        static_assert(InputDimensions % 256 == 0);
+        static_assert(InputDimensions % 128 == 0);
+        constexpr IndexType FullBlocks = InputDimensions / 256;
+        constexpr bool HasHalfBlock = InputDimensions % 256 != 0;
 
-        for (IndexType k = 0; k < InputDimensions / 256; ++k)
+        for (IndexType k = 0; k < FullBlocks + HasHalfBlock; ++k)
         {
-            u64   bits = load_as<u64>(nnzInfo.bitset + k * 8);
+            // One bit represents four input bytes. A 128-input tail has 32 bits.
+            const auto* mask = nnzInfo.bitset + k * 8;
+            u64 bits;
+            if constexpr (HasHalfBlock)
+                bits = k == FullBlocks ? load_as<u32>(mask) : load_as<u64>(mask);
+            else
+                bits = load_as<u64>(mask);
             isize base = k * 64;
 
             auto* base_addr    = input + base * sizeof(i32);

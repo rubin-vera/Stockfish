@@ -1,0 +1,7 @@
+/build/
+/meridian
+/meridian.exe
+*.mrd
+*.pb.gz
+*.jsonl
+__pycache__/

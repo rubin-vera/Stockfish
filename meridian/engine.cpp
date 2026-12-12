@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "search.hpp"
+#include "tiny.hpp"
+#include "prob.hpp"
+#include "hybrid.hpp"
 #include <thread>
 #include <filesystem>
 #include <iomanip>
@@ -8,7 +10,7 @@ const string Start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 struct Game {
     Position pos;
     deque<StateInfo> states;
-    vector<leela::Frame> frames;
+    vector<Frame> frames;
     explicit Game(string cmd) {
         istringstream in(cmd);
         string word, fen;
@@ -74,6 +76,8 @@ Limits parseLimits(istringstream &in, Color us) {
         if (!(in >> x))
             throw runtime_error("bad go argument");
         x = clamp<int64_t>(x, 0, 1000000000000LL);
+        if (k == "evals")
+            l.queries = max<int64_t>(1, x);
         if (k == "nodes")
             l.nodes = max<int64_t>(1, x);
         if (k == "depth")
@@ -95,28 +99,27 @@ int main(int argc, char **argv) {
     ios::sync_with_stdio(false);
     Attacks::init();
     Position::init();
-    initEval();
+
     if (argc > 1 && string(argv[1]) == "dataset") {
         dataset();
         return 0;
     }
     auto game = make_unique<Game>("startpos");
-    auto engine = make_unique<Search>();
-    auto &s = *engine;
-    string path = (filesystem::absolute(argv[0]).parent_path() / "policy.mrd").string();
-    if (filesystem::exists(path)) {
-        try {
-            s.net.load(path);
-            s.mode = Leela;
-        } catch (exception &ex) {
-            cerr << ex.what() << endl;
-            s.net = {};
-        }
+    tiny::TinyGyal backend;
+    int mb = 256;
+    string kind = "AB";
+    unique_ptr<Search> engine = make_unique<AB>(backend, mb);
+    string path = (filesystem::absolute(argv[0]).parent_path() / "tiny.mrd").string();
+    bool ready = false;
+    try {
+        backend.load(path);
+        ready = true;
+    } catch (exception &ex) {
+        cerr << ex.what() << endl;
     }
-    string defaultMode = s.mode == Leela ? "Leela" : "Light";
     thread worker;
     auto join = [&] {
-        s.stop = true;
+        engine->stop = true;
         if (worker.joinable())
             worker.join();
     };
@@ -132,17 +135,17 @@ int main(int argc, char **argv) {
                 continue;
             }
             if (cmd == "uci") {
-                osyncstream(cout) << "id name Meridian 0.1\nid author Meridian contributors\n"
-                                  << "option name Hash type spin default 32 min 1 max 1024\n"
-                                  << "option name Policy type combo default " << defaultMode
-                                  << " var Off var Light var Leela\n"
-                                  << "option name PolicyDepth type spin default 7 min 1 max 99\n"
-                                  << "option name PolicyFile type string default " << path << "\n"
-                                  << "option name Clear Hash type button\nuciok" << endl;
+                osyncstream(cout)
+                    << "id name Meridian 0.2\nid author Meridian contributors\n"
+                    << "option name Hash type spin default 256 min 1 max 1024\n"
+                    << "option name Search type combo default AB var AB var Prob var Hybrid\n"
+                    << "option name EvalFile type string default " << path << "\n"
+                    << "option name Clear Hash type button\nuciok" << endl;
                 continue;
             }
             join();
             Position &p = game->pos;
+            auto &s = *engine;
             if (cmd == "quit")
                 break;
             if (cmd == "position") {
@@ -158,27 +161,36 @@ int main(int argc, char **argv) {
                 name = rest.substr(0, split);
                 if (split != string::npos)
                     v = rest.substr(split + 7);
-                if (name == "Hash")
-                    s.resize(clamp(stoi(v), 1, 1024));
-                else if (name == "PolicyDepth")
-                    s.threshold = clamp(stoi(v), 1, 99);
-                else if (name == "PolicyFile") {
-                    leela::Net net;
-                    net.load(v);
-                    s.net = move(net);
+                if (name == "Hash") {
+                    mb = clamp(stoi(v), 1, 1024);
+                    s.resize(mb);
+                } else if (name == "EvalFile") {
+                    backend.load(v);
+                    ready = true;
                     path = v;
-                } else if (name == "Policy") {
-                    if (v == "Off")
-                        s.mode = Off;
-                    else if (v == "Light")
-                        s.mode = Light;
-                    else if (v == "Leela" && !s.net.blocks.empty())
-                        s.mode = Leela;
+                } else if (name == "Search") {
+                    if (v == kind) {
+                        s.clear();
+                        continue;
+                    }
+                    if (v == "AB")
+                        engine = make_unique<AB>(backend, mb);
+                    else if (v == "Prob")
+                        engine = make_unique<Prob>(backend, mb);
+                    else if (v == "Hybrid")
+                        engine = make_unique<Hybrid>(backend, mb);
                     else
-                        throw runtime_error("unknown policy or missing policy.mrd");
-                }
+                        throw runtime_error("unknown search");
+                    kind = v;
+                    continue;
+                } else if (name != "Clear Hash")
+                    throw runtime_error("unknown option");
                 s.clear();
             } else if (cmd == "go") {
+                if (!ready) {
+                    cout << "info string error missing tiny.mrd\nbestmove 0000" << endl;
+                    continue;
+                }
                 auto limits = parseLimits(in, p.side_to_move());
                 game->prepare(s);
                 s.stop = false;
@@ -198,11 +210,14 @@ int main(int argc, char **argv) {
                     throw runtime_error("perft depth outside 0..8");
                 cout << "perft " << perft(p, d) << endl;
             } else if (cmd == "policy") {
-                if (s.mode == Off)
-                    throw runtime_error("policy disabled");
+                if (!ready)
+                    throw runtime_error("missing tiny.mrd");
                 game->prepare(s);
                 MoveList<ALL> list(p);
-                auto scores = s.policy(p, 0, {list.begin(), list.size()});
+                float scores[MAX_MOVES];
+                float value = backend.infer(p, {s.frames, size_t(s.root + 1)},
+                                            {list.begin(), list.size()}, scores);
+                cout << "value " << setprecision(9) << value << "\n";
                 int i = 0;
                 for (Move m : list)
                     cout << uci(m) << " " << setprecision(9) << scores[i++] << "\n";

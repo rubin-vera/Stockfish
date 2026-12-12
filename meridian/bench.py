@@ -18,7 +18,8 @@ class Engine:
     def __init__(self,path=here/"meridian"):
         self.p=subprocess.Popen([str(path)],text=True,stdin=-1,stdout=-1)
         self.uci=self.command("uci","uciok")
-        self.leela=any("combo default Leela" in l for l in self.uci)
+        assert any("var AB var Prob var Hybrid" in l for l in self.uci)
+        self.send("setoption name Hash value 16")
     def send(self,s):
         print(s,file=self.p.stdin,flush=True)
     def command(self,s,prefix):
@@ -33,8 +34,8 @@ class Engine:
         self.send("quit")
         self.p.wait(timeout=5)
         assert self.p.returncode==0
-    def mode(self,m,d):
-        self.send(f"setoption name Policy value {m}\nsetoption name PolicyDepth value {d}")
+    def mode(self,m):
+        self.send(f"setoption name Search value {m}")
         self.command("isready","readyok")
     def search(self,pos,limit):
         out=self.command("ucinewgame\nposition "+pos+"\ngo "+limit,"bestmove")
@@ -45,8 +46,8 @@ def test(e):
     for pos,d,n in [("startpos",5,4865609),("fen "+K,4,4085603),("fen "+E,5,674624),
                     ("startpos moves e2e4 e7e5",2,835)]:
         assert e.command(f"position {pos}\nperft {d}","perft")[-1]==f"perft {n}"
-    for m in ["Off","Light"]+(["Leela"] if e.leela else []):
-        e.mode(m,6)
+    for m in ["AB","Prob","Hybrid"]:
+        e.mode(m)
         for pos,expected in [
             ("startpos moves f2f3 e7e5 g2g4","d8h4"),
             ("startpos moves e2e4 e7e5 f1c4 b8c6 d1h5 g8f6","h5f7"),
@@ -58,7 +59,12 @@ def test(e):
             else: assert ("mate 0" if "6Q1" in pos else "cp 0") in info[-1]
         _,stats,_=e.search("startpos","nodes 10000")
         assert stats["nodes"]==10000
-        assert (stats["policy_calls"]>0)==(m!="Off")
+        assert 0<stats["policy_calls"]<=stats["evals"]<=stats["nodes"]
+        assert (stats["frontiers"]>0)==(m=="Hybrid")
+        mv,stats,_=e.search("startpos","evals 500")
+        assert stats["evals"]==500 and mv!="0000"
+        if m=="Hybrid": assert stats["simulations"]>0
+        assert e.command("perft 2","perft")[-1]=="perft 400"
         t=time.monotonic()
         e.search("startpos","movetime 80")
         assert .045<time.monotonic()-t<1.5
@@ -67,31 +73,7 @@ def test(e):
         assert e.command("stop","bestmove")[-1]!="bestmove 0000"
     print("Passed perft, terminal positions, mates, nodes, clock and stop",flush=True)
 
-def bench(e,depth,reps):
-    configs=[("Off",6),("Light",4),("Light",6)]
-    if e.leela: configs += [("Leela",d) for d in [4,5,6,7,99]]
-    print("Mode depth   nodes  qnodes  calls  hits  ms    NPS   bestmoves",flush=True)
-    results={c:[] for c in configs}
-    for rep in range(reps):
-        for m,d in (configs if rep%2==0 else configs[::-1]):
-            e.mode(m,d)
-            e.search("startpos","depth 6")
-            moves=[]; stats=[]
-            for pos in positions:
-                mv,a,info=e.search(pos,f"depth {depth}")
-                assert int(info[-1].split()[2])==depth
-                moves.append(mv)
-                stats.append(a)
-            s={k:sum(x[k] for x in stats) for k in stats[0]}
-            results[m,d].append(s["us"])
-            if rep==reps-1:
-                us=statistics.median(results[m,d])
-                print(m,d,s["nodes"],s["qnodes"],s["policy_calls"],s["policy_hits"],
-                      round(us/1000,1),round(s["nodes"]*1e6/us),*moves,flush=True)
 if __name__=="__main__":
     e=Engine()
-    try:
-        test(e)
-        if len(sys.argv)>1: bench(e,int(sys.argv[1]),int(sys.argv[2]) if len(sys.argv)>2 else 1)
-    finally:
-        e.close()
+    try: test(e)
+    finally: e.close()

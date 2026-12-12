@@ -31,13 +31,16 @@ def game(players,opening,limit):
         moves.append(mv)
 
 if __name__=="__main__":
-    limit=" ".join(sys.argv[1:]) or "nodes 25000"
+    if len(sys.argv)<3: sys.exit("Usage: match.py AB Prob [evals 25000]")
+    one,two=sys.argv[1:3]
+    assert one!=two and {one,two} <= {"AB","Prob","Hybrid"}
+    limit=" ".join(sys.argv[3:]) or "evals 25000"
     a,b=Engine(),Engine()
     counts=Counter()
     pairs=[0]*5
     try:
-        a.mode("Leela",7)
-        b.mode("Off",7)
+        a.mode(one)
+        b.mode(two)
         for i,opening in enumerate(openings):
             score=0
             for side in (0,1):
@@ -46,7 +49,7 @@ if __name__=="__main__":
                 if side: pts=2-pts
                 score+=pts
                 counts["LDW"[pts]]+=1
-                print(json.dumps(dict(pair=i+1,leela="wb"[side],result=result,capped=capped,
+                print(json.dumps(dict(pair=i+1,white=[one,two][side],black=[two,one][side],result=result,capped=capped,
                                       limit=limit,moves=" ".join(moves))),flush=True)
             pairs[score]+=1
             print("pairs",i+1,dict(counts),pairs,file=sys.stderr,flush=True)

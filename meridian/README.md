@@ -1,88 +1,55 @@
-# Meridian 0.1
+# Meridian 0.2
 
-An experimental single-threaded chess engine for testing CPU policy networks inside alpha-beta. This branch adds an independent UCI program in `meridian/`. The stock engine and normal Stockfish build are unchanged. The board, attack tables, legal move generator, make/unmake, SEE and repetition handling come from Stockfish at def601cc156f7d41f9ddea76d74515eddf232aaf. The search, evaluation, inference and tools live here.
+One single-threaded UCI engine, three search strategies, one FP32 Tiny Gyal 8 backend. The engine requires the complete neural model. There is no classical evaluation fallback. Static scores use the side-to-move value through a monotone 400 x atanh transform. Reported centipawns are uncalibrated. Terminal results come from chess rules. Capture ordering, SEE, reductions and history remain search heuristics.
 
-## Build and play
+## Build
 
-Use 64-bit GCC with C++20 support (GCC 13+ recommended) and Python 3.10+. On Windows, use MSYS2 UCRT64 g++ on PATH. On Linux, install g++ and python3. Run from the repository root.
+From the root of the meridian branch use Python with NumPy and a modern GCC with C++20, AVX2 and FMA. Use MSYS2 UCRT64 g++ on Windows. The build adapts the pinned Stockfish board source in a private build directory. The standard Stockfish build is unchanged.
 
 ```sh
-python3 meridian/build.py
-python3 meridian/convert.py
-python3 meridian/bench.py
-./meridian/meridian
+python meridian/build.py
+python meridian/inference/run.py /path/to/tinygyal-8.pb.gz --export
+python meridian/verify.py /path/to/tinygyal-8.pb.gz
+python meridian/bench.py
 ```
 
-Use `python` and `.\meridian\meridian.exe` in PowerShell. The binary is optimized for the build CPU. Rebuild on each new architecture. The build script generates an isolated board translation unit from this pinned revision, omitting debug output and optional search history prefetching. Check the adaptation if updating Stockfish.
+Use [Tiny Gyal 8](https://github.com/dkappe/leela-chess-weights/files/4432261/tinygyal-8.pb.gz) by Dietrich Kappe. The exporter expects the specific architecture used by the [inference benchmark](inference/README.md). It writes tiny.mrd beside the executable. Only load trusted models. The old policy-only file and legacy Light training tools are not used for neural search.
 
-The converter downloads [Tiny Gyal 8 by Dietrich Kappe](https://github.com/dkappe/leela-chess-weights/files/4432261/tinygyal-8.pb.gz) if needed and verifies the download SHA-256. To use existing weights, run `python3 meridian/convert.py /path/to/tinygyal-8.pb.gz`. The model is separate from the repository. The default is Leela when a valid policy.mrd is beside the executable, otherwise Light. Check the Policy line in the UCI handshake. No GPU, BLAS library or Python service is needed while playing.
+Run ./meridian/meridian or the Windows executable. In a GUI choose Search from the UCI options. Use one search per go command and wait for bestmove before changing settings.
 
 ```text
 uci
+setoption name Search value Prob
 isready
-position startpos moves e2e4 c7c5
-go movetime 5000
+position startpos
+go evals 10000
 ```
 
-Wait for bestmove. For continuous analysis use `go infinite`, then `stop`. A desktop chess GUI can run the executable directly. Standard chess only. Supported limits include depth, nodes, movetime and clocks with increments and movestogo. Clock allocation is a simple baseline. No pondering, Chess960, MultiPV, tablebases or SMP.
+## Search implementations
 
-## How the search spends CPU time
+| Search | Algorithm | Meaning of depth |
+|---|---|---|
+| AB (default) | Neural move ordering, iterative PVS, TT, aspiration windows, null move, LMR, quiescence | Nominal plies |
+| Prob | PVS with path budget in eighths of a bit. Each move costs minus log2 of its legal softmax probability, clamped to 0.5-5 bits. Captures, promotions, checks and evasions cost at most two bits. Null move and LMR disabled. | Two bits per iteration |
+| Hybrid | One AB root pass, then a two-ply PUCT tree with exploration constant 1.6 and full-window AB probes. First probe is quiescence. Probe depth increases with floor(log2(visits+1)). Back up completed results with alternating sign and return the most visited root move. | Iteration 2 adds 16 simulations, each subsequent iteration doubles the increment up to a cap |
 
-* Iterative deepening with aspiration windows, fail-soft principal variation search, mate scores normalized for TT storage, null-move pruning, late-move reductions with re-search and check-aware quiescence.
-* At the root and at nodes with at least PolicyDepth plies remaining, query a policy on cache misses. Forced moves skip inference. Order the TT move first and combine logits with capture and history bonuses. There is no policy probability cutoff. The prior affects reductions through move order.
-* Deeper in the tree, use static exchange evaluation, captures, killers and quiet history. Leaf evaluation blends hand-built middlegame and endgame piece-square scores, material, pawn structure, bishop pair and tempo. The first version deliberately isolates policy. There is no Stockfish NNUE or Leela value evaluation.
-* Tiny Gyal uses a native FP32 residual tower with squeeze-and-excitation. The converter folds batch normalization and drops the value head. Compute only the final policy logits for legal moves. Input includes up to eight known boards, rank-flipped for Black, repetition flags, castling rights and rule-50 count. Missing boards are zero-filled. A FEN alone cannot restore prior history. Use moves for full history.
-* The transposition table defaults to 32 MiB. A separate 4,096-entry policy cache keys on position, rule-50 and known history in Leela mode. As with other selective engines, TT bounds are approximate across different repetition histories.
-* Each main or quiescence visit counts once, including TT hits. The final info string reports qnodes, static eval calls, policy calls, policy cache hits, TT cutoffs, microseconds and NPS. A policy call scores one board. Search NPS cannot be equated to Lc0 neural evaluations per second.
+The PUCT tree lasts one go command. Hybrid reports an estimated mean score and a two-move tree PV after the first pass. It does not propagate proof bounds through PUCT. All strategies return the last completed iteration on interruption, falling back to a legal move if none completed. Selective search can miss tactics. No strength comparisons or tuning have been performed for 0.2.
 
-## Experiments
+## Interfaces and accounting
 
-| UCI option | Settings |
-|---|---|
-| Policy | Leela, Light or Off. Off retains all conventional ordering. |
-| PolicyDepth | 1 to 99, default 7. Larger numbers use fewer neural calls. 99 effectively limits inference to the root. |
-| PolicyFile | Converted .mrd path. Set Policy to Leela after loading. |
-| Hash | 1 to 1024 MiB. Clear Hash also resets histories and policy cache. |
+- [backend.hpp](backend.hpp) defines the interface for current position, up to eight historical frames, legal moves, raw policy logits and scalar value. An empty move list requests just the value. [tiny.hpp](tiny.hpp) handles encoding and calls the [shared native inference code](inference/kernel.hpp). This backend owns process-wide buffers and supports one search worker per process. Run separate processes for matches.
+- [search.hpp](search.hpp) owns iteration control, budgets, PV reporting and caches. [ab.hpp](ab.hpp) implements PVS with a pluggable depth rule. [prob.hpp](prob.hpp) defines the probability rule. [hybrid.hpp](hybrid.hpp) allocates AB probes through PUCT.
+- The default Hash is 256 MiB. A separate 8,192-slot evaluation cache uses the recent history and halfmove clock. Full predictions can serve value-only requests. A value-only entry needs another query for a policy. Changing strategy, Clear Hash and ucinewgame reset caches.
+- Use go evals N for a hard limit on actual network calls, excluding cache hits. This is a Meridian extension. Use go nodes N for search visits, including quiescence, PUCT traversal and TT hits. The final info string includes evals, policy_calls (a subset), nn_hits, simulations, frontiers, nodes and elapsed microseconds. A search may end early on mate, a depth limit or an exhausted Hybrid tree. Other limits include movetime, clocks, increments, depth and infinite with stop.
+- Compare on equal time and equal evals separately. Depth and node counts are not comparable across these strategies. The optional paired runner takes two mode names followed by a limit, for example `python meridian/match.py AB Prob evals 10000`. It uses a 16 MiB hash for each process and the twelve smoke-test openings. It does not provide a reliable rating estimate.
 
-Use `policy` after position to inspect raw legal logits, `perft 5` to check move generation and `status` for game status. The latter treats claimable threefold and 50-move draws as automatic and recognizes bare kings and lone-minor dead positions. It does not implement every possible dead position.
+## Regression checks
+
+The verification script compares both heads against the raw network using NumPy. The smoke suite checks perft, checkmate, stalemate, stop, clocks, node and query limits and frontier probes. To check that PUCT sibling revisits produce correct ancestor frames, run from meridian/ after building:
 
 ```sh
-python3 meridian/bench.py 9 3
-python3 meridian/verify.py meridian/tinygyal-8.pb.gz
-python3 meridian/match.py nodes 25000 > nodes.jsonl
-python3 meridian/match.py movetime 20 > timed.jsonl
+g++ -std=c++20 -O2 -march=native -DNDEBUG -DIS_64BIT -pthread -I ../src history_test.cpp build/board.o build/attacks.o build/movegen.o -o build/history
+./build/history
 ```
 
-The optional verification script needs NumPy. It checks the native logits against an unfused NumPy implementation that shares protobuf decoding. This is an internal numerical check, not an external Lc0 binary comparison. Do not run the tests with Python assertions disabled.
-
-### First measurements
-
-Intel Core i5-6400, one search thread, Windows, GCC 16.2, 32 MiB hash. Median aggregate search time across three passes, eight positions, cold tables per position, depth 9. The depth was chosen for a quick local comparison. Counts are deterministic for this build. Times will vary.
-
-| Policy | Nodes | Network calls | Elapsed | MNPS |
-|---|---:|---:|---:|---:|
-| Off | 2,843,822 | 0 | 1.360 s | 2.09 |
-| Light at 6 | 3,046,968 | 447 | 1.419 s | 2.15 |
-| Leela at 4 | 3,070,533 | 3,672 | 2.662 s | 1.15 |
-| Leela at 5 | 2,774,974 | 1,197 | 1.707 s | 1.63 |
-| Leela at 6 | 3,005,833 | 453 | 1.522 s | 1.98 |
-| Leela at 7 | 2,736,235 | 136 | 1.356 s | 2.02 |
-| Leela root only | 2,690,881 | 8 | 1.487 s | 1.81 |
-
-See [raw output](bench-depth9.txt). At 7, 2,303,331 visits were quiescence nodes. The difference in elapsed time between Off and 7 is too small to call. The most frequent neural setting was expensive. The default was selected on these positions and needs testing on unseen openings.
-
-In 12 color-reversed opening pairs at [25,000 nodes per move](match-25k.jsonl), Leela at 7 scored 10 wins, 7 draws, 7 losses against Off (56.25%, pentanomial [0,3,4,4,1]). At [20 ms per move](match-20ms.jsonl) the score was 7 wins, 8 draws, 9 losses (45.83%, [1,4,4,2,1]). The same book was used twice. Two timed games reached the 240-ply post-opening cap and counted as draws. These are smoke tests. No reliable Elo gain has been established. A useful next test is a much larger paired UHO match with increment, a fixed reference binary and uncertainty computed across opening pairs.
-
-### Training and new networks
-
-Light is an embedded 64-input, 32-hidden-unit ReLU move scorer. The first feature slot is reserved for the training label and stays zero during inference. Trained on 37,881 positions from 495 short games generated with Stockfish dev d156a6ff, MultiPV 3, 400 nodes per move and random exploration. On 3,974 positions in 55 held-out games excluding exact training FENs, top-1 agreement with the teacher was 28.1% and top-3 was 52.4%. This evaluates imitation only.
-
-```sh
-python3 meridian/collect.py /path/to/stockfish games.jsonl 550
-python3 meridian/train.py games.jsonl
-python3 meridian/build.py
-```
-
-Training requires NumPy and replaces policy.hpp. The collector needs a Stockfish binary with its matching NNUE available. To test a new Leela network use `convert.py model.pb.gz custom.mrd`. The supported family is LINEAR16, classical 112-plane, ReLU, residual with or without SE, two 3x3 convolutional policy layers. Attention, canonical input variants, dense policy heads and other activations require additional code. Use trusted local models.
-
-GPL-3.0-or-later. See [Copying.txt](../Copying.txt) and [AUTHORS](../AUTHORS) for the Stockfish license and credits. Network weights are separate and retain their own terms.
+GPL-3.0-or-later. See [Copying.txt](../Copying.txt) and [AUTHORS](../AUTHORS). The weights retain their separate terms. Historical match files in this folder refer to Meridian 0.1.

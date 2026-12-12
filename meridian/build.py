@@ -30,7 +30,7 @@ cxx = os.environ.get("CXX", "g++")
 objects = []
 for f in (board, src/"attacks.cpp", src/"movegen.cpp", here/"engine.cpp"):
     obj = build / (f.stem + ".o")
-    deps = [f, Path(__file__), *src.glob("*.h"), *here.glob("*.hpp")]
+    deps = [f, Path(__file__), *src.glob("*.h"), *here.glob("*.hpp"), *here.glob("inference/*.hpp")]
     if not obj.exists() or any(p.stat().st_mtime > obj.stat().st_mtime for p in deps):
         subprocess.run([cxx, *flags, "-c", f, "-o", obj], check=True)
     objects.append(obj)

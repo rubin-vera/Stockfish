@@ -25,7 +25,12 @@ def forward(x):
         h=(d[1].reshape(len(d[2]),-1)@z.mean(axis=(1,2))+d[2]).clip(0)
         scale,bias=np.split(d[3].reshape(-1,len(h))@h+d[4],2)
         x=(x+z/(1+np.exp(-scale[:,None,None]))+bias[:,None,None]).clip(0)
-    return conv(conv(x,w[11]).clip(0),w[3])
+    d=params(w[6])
+    z=d[1].reshape(32,16)@x.reshape(16,64)
+    z=((z-d[3][:,None])/np.sqrt(d[4][:,None]+1e-5)*d[5][:,None]+d[6][:,None]).clip(0)
+    fc,b,head,bias=[np.array(layer(w[i])) for i in (7,8,9,10)]
+    value=np.tanh(head@(fc.reshape(128,2048)@z.ravel()+b).clip(0)+bias[0])
+    return conv(conv(x,w[11]).clip(0),w[3]),value
 
 def index(move,black,board):
     a,b=move[:2],move[2:4]
@@ -69,8 +74,9 @@ def check(e,fen,moves=""):
             x[13*h+plane,row,ord(sq[0])-97]=1
     for i,r in enumerate("qkQK" if black else "QKqk"): x[104+i]=r in rights
     x[108],x[109],x[111]=black,int(clock),1
-    pred=forward(x)
+    pred,value=forward(x)
     out=e.command("position fen "+fen+(" moves "+moves if moves else "")+"\npolicy","policyok")
+    assert out[0].startswith('value ') and abs(value-float(out.pop(0).split()[1])) < 1e-4
     delta=[]
     for line in out[:-1]:
         move,z=line.split()
@@ -80,7 +86,7 @@ def check(e,fen,moves=""):
 
 engine=Engine()
 try:
-    engine.mode("Leela",6)
+    engine.mode("AB")
     start="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
     check(engine,start)
     check(engine,start,"e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4")

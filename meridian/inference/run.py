@@ -103,6 +103,7 @@ def pack(f):
     conv(val,16,32,1)
     write(fc1.reshape(128,32,64).transpose(2,1,0))
     for a in (b1,fc2,b2): write(a)
+    if exporting: return
     for x in inputs: write(x.transpose(1,2,0))
     for x in inputs: write(reference(x))
     for mask in masks: mask.tofile(f)
@@ -115,6 +116,12 @@ if __name__=="__main__":
     blocks=[[params(block[i]) for i in (1,2,3)] for block in tower]
     fc1,b1,fc2,b2=[np.array(layer(w[i])) for i in (7,8,9,10)]
     fc1=fc1.reshape(128,2048)
+    exporting="--export" in sys.argv
+    if exporting:
+        with (here.parent/"tiny.mrd").open("wb") as f:
+            f.write(b"MRD2")
+            pack(f)
+        sys.exit()
     rows=[line.split(" | ") for line in (here/"boards.txt").read_text().splitlines()]
     inputs=[encode(row[:-1]) for row in rows]
     masks=[legal_indices(row[-2],row[-1].split()) for row in rows]

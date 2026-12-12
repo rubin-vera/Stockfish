@@ -104,6 +104,7 @@ template <int O, int K, bool Act> void conv(const Map &x, const Conv<16, O, K> &
             }
         }
 }
+#include "int8.hpp"
 void trunk(int idx, Map &x) {
     Map y, z;
 #ifdef DENSE_INPUT
@@ -113,13 +114,18 @@ void trunk(int idx, Map &x) {
 #endif
     int n = 0;
     for (auto &block : net.tower) {
+        if (q8::mode == q8::Tower) {
+            q8::kernels[n++].apply<true>(x, block.a.b, y.data());
+            q8::kernels[n++].apply<false>(y, block.b.b, z.data());
+        } else {
 #ifdef DIRECT
-        conv<16, 9, true>(x, block.a, y.data());
-        conv<16, 9, false>(y, block.b, z.data());
+            conv<16, 9, true>(x, block.a, y.data());
+            conv<16, 9, false>(y, block.b, z.data());
 #else
-        fast::winograd<16, true>(x, fast::filters[n++], block.a.b, y.data());
-        fast::winograd<16, false>(y, fast::filters[n++], block.b.b, z.data());
+            fast::winograd<16, true>(x, fast::filters[n++], block.a.b, y.data());
+            fast::winograd<16, false>(y, fast::filters[n++], block.b.b, z.data());
 #endif
+        }
         float avg[16]{}, h[16], g[32];
         for (int s = 0; s < 64; s++)
             for (int i = 0; i < 16; i++)
@@ -146,10 +152,13 @@ template <int B, int Policy> struct Worker {
             Map x, tmp;
             trunk((offset + t) % 64, x);
             if constexpr (Policy) {
+                if (q8::mode == q8::Tower || q8::mode == q8::PolicyConv)
+                    q8::kernels[4].apply<true>(x, net.p1.b, tmp.data());
+                else
 #ifdef DIRECT
-                conv<16, 9, true>(x, net.p1, tmp.data());
+                    conv<16, 9, true>(x, net.p1, tmp.data());
 #else
-                fast::winograd<16, true>(x, fast::filters[4], net.p1.b, tmp.data());
+                    fast::winograd<16, true>(x, fast::filters[4], net.p1.b, tmp.data());
 #endif
                 if constexpr (Policy == 1)
 #ifdef DIRECT
@@ -183,36 +192,43 @@ template <int B, int Policy> struct Worker {
             conv<32, 1, true>(x, net.v, v[t]);
             copy_n(net.b, 128, fc[t]);
         }
+        if (q8::mode == q8::Weight)
+            q8::weight(v, fc);
+        else if (q8::mode != q8::FP)
+            q8::dense(v, fc);
+        else {
 #ifdef SCALAR_SKIP
-        for (int i = 0; i < 2048; i++) {
-            auto w = net.w[i];
-            for (int t = 0; t < B; t++) {
-                float a = v[t][i];
-                if (a == 0)
-                    continue;
-                for (int j = 0; j < 128; j++)
-                    fc[t][j] += a * w[j];
-            }
-        }
-#else
-        // Skip entire inactive rows of the 2048 x 128 projection without
-        // branching on each individual ReLU. Work on eight input rows at a time.
-        for (int i = 0; i < 2048; i += 8) {
-            for (int t = 0; t < B; t++) {
-                unsigned bits = _mm256_movemask_ps(
-                    _mm256_cmp_ps(_mm256_load_ps(v[t] + i), _mm256_setzero_ps(), _CMP_GT_OQ));
-                while (bits) {
-                    int r = i + __builtin_ctz(bits);
-                    bits &= bits - 1;
-                    V a = _mm256_set1_ps(v[t][r]);
-#pragma GCC unroll 16
-                    for (int j = 0; j < 128; j += 8)
-                        _mm256_store_ps(fc[t] + j, _mm256_fmadd_ps(a, _mm256_loadu_ps(net.w[r] + j),
-                                                                   _mm256_load_ps(fc[t] + j)));
+            for (int i = 0; i < 2048; i++) {
+                auto w = net.w[i];
+                for (int t = 0; t < B; t++) {
+                    float a = v[t][i];
+                    if (a == 0)
+                        continue;
+                    for (int j = 0; j < 128; j++)
+                        fc[t][j] += a * w[j];
                 }
             }
-        }
+#else
+            // Skip entire inactive rows of the 2048 x 128 projection without
+            // branching on each individual ReLU. Work on eight input rows at a time.
+            for (int i = 0; i < 2048; i += 8) {
+                for (int t = 0; t < B; t++) {
+                    unsigned bits = _mm256_movemask_ps(
+                        _mm256_cmp_ps(_mm256_load_ps(v[t] + i), _mm256_setzero_ps(), _CMP_GT_OQ));
+                    while (bits) {
+                        int r = i + __builtin_ctz(bits);
+                        bits &= bits - 1;
+                        V a = _mm256_set1_ps(v[t][r]);
+#pragma GCC unroll 16
+                        for (int j = 0; j < 128; j += 8)
+                            _mm256_store_ps(fc[t] + j,
+                                            _mm256_fmadd_ps(a, _mm256_loadu_ps(net.w[r] + j),
+                                                            _mm256_load_ps(fc[t] + j)));
+                    }
+                }
+            }
 #endif
+        }
         for (int t = 0; t < B; t++) {
             float z = net.bias;
             for (int i = 0; i < 128; i++)
@@ -224,9 +240,9 @@ template <int B, int Policy> struct Worker {
 template <int B, int P> void bench(int threads, double seconds, int reps) {
     // Validate each instantiated kernel, including offset wraparound.
     auto test = make_unique<Worker<B, P>>();
-    static float maxError = 0;
-    auto check_error = [](float x, float ref) {
-        if (!isfinite(x) || !isfinite(ref) || abs(x - ref) > 1e-4f)
+    float maxError = 0;
+    auto check_error = [&](float x, float ref) {
+        if (!isfinite(x) || !isfinite(ref) || (q8::mode == q8::FP && abs(x - ref) > 1e-4f))
             throw runtime_error("failed FP64 reference check");
         maxError = max(maxError, abs(x - ref));
     };
@@ -288,7 +304,8 @@ template <int B, int P> void bench(int threads, double seconds, int reps) {
     }
     sort(rates.begin(), rates.end());
     auto median = rates[reps / 2];
-    cout << (P == 2 ? "legal"
+    cout << q8::names[q8::mode] << " "
+         << (P == 2 ? "legal"
              : P    ? "both"
                     : "value")
          << " threads " << threads << " batch " << B << " positions/s " << round(median) << " min "
@@ -314,19 +331,60 @@ int main(int argc, char **argv) {
         fast::inputs[i].encode(boards[i]);
     double seconds = argc > 2 ? stod(argv[2]) : 1.;
     int reps = argc > 3 ? max(1, stoi(argv[3])) : 3;
-    for (int n : {1, 4}) {
-        bench<1, true>(n, seconds, reps);
+    if (argc < 5 || string(argv[4]) != "--int8") {
+        for (int n : {1, 4}) {
+            bench<1, true>(n, seconds, reps);
 
-        bench<8, true>(n, seconds, reps);
-        bench<32, true>(n, seconds, reps);
-        bench<1, 2>(n, seconds, reps);
-        bench<4, 2>(n, seconds, reps);
-        bench<8, 2>(n, seconds, reps);
-        bench<16, 2>(n, seconds, reps);
-        bench<32, 2>(n, seconds, reps);
-        bench<64, 2>(n, seconds, reps);
-        bench<1, false>(n, seconds, reps);
-        bench<8, 0>(n, seconds, reps);
-        bench<32, 0>(n, seconds, reps);
+            bench<8, true>(n, seconds, reps);
+            bench<32, true>(n, seconds, reps);
+            bench<1, 2>(n, seconds, reps);
+            bench<4, 2>(n, seconds, reps);
+            bench<8, 2>(n, seconds, reps);
+            bench<16, 2>(n, seconds, reps);
+            bench<32, 2>(n, seconds, reps);
+            bench<64, 2>(n, seconds, reps);
+            bench<1, false>(n, seconds, reps);
+            bench<8, 0>(n, seconds, reps);
+            bench<32, 0>(n, seconds, reps);
+        }
+
+        return 0;
     }
+    q8::prepare();
+    q8::self_test();
+    for (auto mode : {q8::FP, q8::Weight, q8::Dense, q8::PolicyConv, q8::Tower}) {
+        q8::mode = mode;
+        Worker<1, 2> test;
+        double err = 0, peak = 0, delta = 0;
+        int hits = 0, m = 0;
+        for (int k = 0; k < 64; k++) {
+            test.run(k);
+            auto &a = test.out[0];
+            auto &b = refout[k];
+            double d = abs(a.value - b.value);
+            err += d;
+            peak = max(peak, d);
+            int i1 = 0, i2 = 0;
+            for (int i = 0; i < moves[k].n; i++) {
+                int j = moves[k].idx[i];
+                if (a.logits[i] > a.logits[i1])
+                    i1 = i;
+                if (b.logits[j] > b.logits[moves[k].idx[i2]])
+                    i2 = i;
+                delta += abs(a.logits[i] - b.logits[j]);
+                m++;
+            }
+            hits += i1 == i2;
+        }
+        cout << q8::names[mode] << " value_mae " << err / 64 << " value_max " << peak
+             << " legal_logit_mae " << delta / m << " top1 " << hits << "/64" << endl;
+    }
+    for (int n : {1, 4})
+        for (int k = 0; k < 5; k++) {
+            q8::mode = q8::Mode(n == 1 ? k : 4 - k);
+            bench<1, 2>(n, seconds, reps);
+            bench<8, 2>(n, seconds, reps);
+            if (q8::mode != q8::PolicyConv)
+                bench<1, 0>(n, seconds, reps);
+        }
 }

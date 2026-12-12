@@ -8,6 +8,7 @@
 #include <fstream>
 #include <immintrin.h>
 #include <iostream>
+#include <memory>
 #include <numeric>
 #include <thread>
 #include <vector>
@@ -39,13 +40,14 @@ struct Legal {
     int n, idx[128];
 };
 static Legal moves[64];
-static Model net;
+alignas(64) static Model net;
 static float finalWeights[80][9][16];
 static Input boards[64];
-static Answer refout[8];
+static Answer refout[64];
 static_assert(sizeof(Model) == 303921 * 4);
 using Map = array<float, 64 * 16>;
 inline float relu(float x) { return max(0.f, x); }
+#include "fast.hpp"
 inline void first(const Input &x, Map &y) {
     for (int s = 0; s < 64; s++)
         copy_n(net.first.b, 16, y.data() + s * 16);
@@ -102,12 +104,22 @@ template <int O, int K, bool Act> void conv(const Map &x, const Conv<16, O, K> &
             }
         }
 }
-void trunk(const Input &in, Map &x) {
+void trunk(int idx, Map &x) {
     Map y, z;
-    first(in, x);
+#ifdef DENSE_INPUT
+    first(boards[idx], x);
+#else
+    fast::initial(fast::inputs[idx], x);
+#endif
+    int n = 0;
     for (auto &block : net.tower) {
+#ifdef DIRECT
         conv<16, 9, true>(x, block.a, y.data());
         conv<16, 9, false>(y, block.b, z.data());
+#else
+        fast::winograd<16, true>(x, fast::filters[n++], block.a.b, y.data());
+        fast::winograd<16, false>(y, fast::filters[n++], block.b.b, z.data());
+#endif
         float avg[16]{}, h[16], g[32];
         for (int s = 0; s < 64; s++)
             for (int i = 0; i < 16; i++)
@@ -126,17 +138,25 @@ void trunk(const Input &in, Map &x) {
     }
 }
 template <int B, int Policy> struct Worker {
-    alignas(64) float v[B][2048], fc[B][128];
+    alignas(64) float v[B][2048 + 16], fc[B][128];
     Answer out[B];
     // Batch the large value projection across boards for weight reuse.
     __attribute__((noinline)) void run(int offset) {
         for (int t = 0; t < B; t++) {
             Map x, tmp;
-            trunk(boards[(offset + t) % 64], x);
+            trunk((offset + t) % 64, x);
             if constexpr (Policy) {
+#ifdef DIRECT
                 conv<16, 9, true>(x, net.p1, tmp.data());
+#else
+                fast::winograd<16, true>(x, fast::filters[4], net.p1.b, tmp.data());
+#endif
                 if constexpr (Policy == 1)
+#ifdef DIRECT
                     conv<80, 9, false>(tmp, net.p2, out[t].logits);
+#else
+                    fast::winograd<80, false>(tmp, fast::last, net.p2.b, out[t].logits);
+#endif
                 else {
                     auto &list = moves[(offset + t) % 64];
                     for (int j = 0; j < list.n; j++) {
@@ -163,6 +183,7 @@ template <int B, int Policy> struct Worker {
             conv<32, 1, true>(x, net.v, v[t]);
             copy_n(net.b, 128, fc[t]);
         }
+#ifdef SCALAR_SKIP
         for (int i = 0; i < 2048; i++) {
             auto w = net.w[i];
             for (int t = 0; t < B; t++) {
@@ -173,6 +194,25 @@ template <int B, int Policy> struct Worker {
                     fc[t][j] += a * w[j];
             }
         }
+#else
+        // Skip entire inactive rows of the 2048 x 128 projection without
+        // branching on each individual ReLU. Work on eight input rows at a time.
+        for (int i = 0; i < 2048; i += 8) {
+            for (int t = 0; t < B; t++) {
+                unsigned bits = _mm256_movemask_ps(
+                    _mm256_cmp_ps(_mm256_load_ps(v[t] + i), _mm256_setzero_ps(), _CMP_GT_OQ));
+                while (bits) {
+                    int r = i + __builtin_ctz(bits);
+                    bits &= bits - 1;
+                    V a = _mm256_set1_ps(v[t][r]);
+#pragma GCC unroll 16
+                    for (int j = 0; j < 128; j += 8)
+                        _mm256_store_ps(fc[t] + j, _mm256_fmadd_ps(a, _mm256_loadu_ps(net.w[r] + j),
+                                                                   _mm256_load_ps(fc[t] + j)));
+                }
+            }
+        }
+#endif
         for (int t = 0; t < B; t++) {
             float z = net.bias;
             for (int i = 0; i < 128; i++)
@@ -182,6 +222,29 @@ template <int B, int Policy> struct Worker {
     }
 };
 template <int B, int P> void bench(int threads, double seconds, int reps) {
+    // Validate each instantiated kernel, including offset wraparound.
+    auto test = make_unique<Worker<B, P>>();
+    static float maxError = 0;
+    auto check_error = [](float x, float ref) {
+        if (!isfinite(x) || !isfinite(ref) || abs(x - ref) > 1e-4f)
+            throw runtime_error("failed FP64 reference check");
+        maxError = max(maxError, abs(x - ref));
+    };
+    for (int k = 13; k < 77; k += B) {
+        test->run(k);
+        for (int t = 0; t < B; t++) {
+            int idx = (k + t) % 64;
+            auto &a = test->out[t];
+            auto &b = refout[idx];
+            check_error(a.value, b.value);
+            if constexpr (P == 1)
+                for (int j = 0; j < 5120; j++)
+                    check_error(a.logits[j], b.logits[j]);
+            if constexpr (P == 2)
+                for (int j = 0; j < moves[idx].n; j++)
+                    check_error(a.logits[j], b.logits[moves[idx].idx[j]]);
+        }
+    }
     vector<double> rates;
     double check = 0;
     for (int r = 0; r < reps; r++) {
@@ -192,7 +255,8 @@ template <int B, int P> void bench(int threads, double seconds, int reps) {
         vector<long long> count(threads);
         for (int n = 0; n < threads; n++)
             pool.emplace_back([&, n] {
-                Worker<B, P> w;
+                auto storage = make_unique<Worker<B, P>>();
+                auto &w = *storage;
                 for (int i = 0; i < 64; i += B)
                     w.run(i);
                 long long k = 0;
@@ -228,7 +292,8 @@ template <int B, int P> void bench(int threads, double seconds, int reps) {
              : P    ? "both"
                     : "value")
          << " threads " << threads << " batch " << B << " positions/s " << round(median) << " min "
-         << round(rates.front()) << " max " << round(rates.back()) << " checksum " << check << endl;
+         << round(rates.front()) << " max " << round(rates.back()) << " maxerr " << maxError
+         << " checksum " << check << endl;
 }
 int main(int argc, char **argv) {
     if (argc < 2)
@@ -244,30 +309,24 @@ int main(int argc, char **argv) {
         for (int k = 0; k < 9; k++)
             for (int i = 0; i < 16; i++)
                 finalWeights[o][k][i] = net.p2.w[k][i][o];
-    Worker<8, 2> legal;
-    legal.run(0);
-    Worker<8, true> w;
-    w.run(0);
-    float mv = 0, mp = 0;
-    for (int t = 0; t < 8; t++) {
-        for (int j = 0; j < moves[t].n; j++)
-            mp = max(mp, abs(legal.out[t].logits[j] - refout[t].logits[moves[t].idx[j]]));
-        mv = max(mv, abs(w.out[t].value - refout[t].value));
-        for (int i = 0; i < 5120; i++)
-            mp = max(mp, abs(w.out[t].logits[i] - refout[t].logits[i]));
-    }
-    cout << "max error value " << mv << " policy " << mp << endl;
-    if (mv > 1e-4 || mp > 1e-4)
-        return 3;
+    fast::prepare();
+    for (int i = 0; i < 64; i++)
+        fast::inputs[i].encode(boards[i]);
     double seconds = argc > 2 ? stod(argv[2]) : 1.;
     int reps = argc > 3 ? max(1, stoi(argv[3])) : 3;
     for (int n : {1, 4}) {
         bench<1, true>(n, seconds, reps);
-        bench<4, true>(n, seconds, reps);
+
         bench<8, true>(n, seconds, reps);
-        bench<16, true>(n, seconds, reps);
+        bench<32, true>(n, seconds, reps);
         bench<1, 2>(n, seconds, reps);
+        bench<4, 2>(n, seconds, reps);
         bench<8, 2>(n, seconds, reps);
+        bench<16, 2>(n, seconds, reps);
+        bench<32, 2>(n, seconds, reps);
+        bench<64, 2>(n, seconds, reps);
         bench<1, false>(n, seconds, reps);
+        bench<8, 0>(n, seconds, reps);
+        bench<32, 0>(n, seconds, reps);
     }
 }

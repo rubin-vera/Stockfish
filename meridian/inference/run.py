@@ -104,7 +104,7 @@ def pack(f):
     write(fc1.reshape(128,32,64).transpose(2,1,0))
     for a in (b1,fc2,b2): write(a)
     for x in inputs: write(x.transpose(1,2,0))
-    for x in inputs[:8]: write(reference(x))
+    for x in inputs: write(reference(x))
     for mask in masks: mask.tofile(f)
 
 if __name__=="__main__":
@@ -125,5 +125,7 @@ if __name__=="__main__":
         with data.open("wb") as f: pack(f)
         exe=Path(tmp)/("test.exe" if os.name=="nt" else "test")
         subprocess.run([os.getenv("CXX","g++"),"-O3","-march=native","-std=c++20",
-                        "-pthread",here/"speed.cpp","-o",exe],check=True)
+                        "-pthread","-fno-math-errno","-mprefer-vector-width=256",
+                        *["-D"+name for name in ("DIRECT","DENSE_INPUT","SCALAR_SKIP")
+                          if os.getenv(name)=="1"],here/"speed.cpp","-o",exe],check=True)
         subprocess.run([exe,data,*sys.argv[2:]],check=True)

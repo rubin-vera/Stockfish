@@ -1,4 +1,4 @@
-"""Standalone FP32 Tiny Gyal 8 benchmark. Only NumPy and a C++20 compiler are required."""
+"""Standalone FP32 and INT8 Tiny Gyal 8 benchmark. Only NumPy and a C++20 compiler are required."""
 import os, sys, subprocess, tempfile
 from pathlib import Path
 os.environ["OPENBLAS_NUM_THREADS"]="1"
@@ -131,8 +131,12 @@ if __name__=="__main__":
         data=Path(tmp)/"net.bin"
         with data.open("wb") as f: pack(f)
         exe=Path(tmp)/("test.exe" if os.name=="nt" else "test")
+        width = os.getenv("MERIDIAN_VNNI", "0")
+        if width not in ("0", "256", "512"):
+            raise ValueError("MERIDIAN_VNNI must be 0, 256 or 512")
+        print("INT8 dot product:", "AVX2" if width == "0" else width+"-bit VNNI", flush=True)
         subprocess.run([os.getenv("CXX","g++"),"-O3","-march=native","-std=c++20",
-                        "-pthread","-fno-math-errno","-mprefer-vector-width=256",
+                        "-DMERIDIAN_VNNI="+width, "-pthread","-fno-math-errno","-mprefer-vector-width=256",
                         *["-D"+name for name in ("DIRECT","DENSE_INPUT","SCALAR_SKIP")
                           if os.getenv(name)=="1"],here/"speed.cpp","-o",exe],check=True)
         subprocess.run([exe,data,*sys.argv[2:]],check=True)

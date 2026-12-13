@@ -1,0 +1,21 @@
+Specialize low-ply history division by ply
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -320,5 +320,15 @@
+ 
+             if (lph)
+-                value += 8 * (*lph)[m.raw()] / (1 + ply);
++            {
++                const int bonus = 8 * (*lph)[m.raw()];
++                switch (ply)
++                {
++                case 0: value += bonus; break;
++                case 1: value += bonus / 2; break;
++                case 2: value += bonus / 3; break;
++                case 3: value += bonus / 4; break;
++                default: value += bonus / (1 + ply); break;
++                }
++            }
+ 
+             // bonus for checks

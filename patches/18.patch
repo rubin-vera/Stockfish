@@ -1,0 +1,11 @@
+Peel single-row NNUE updates before paired loop setup
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -486,4 +486,6 @@
+ apply_features(IndexType j, Tile acc, const u16* indices, int count, const i8* weights) {
+     static_assert(sign == +1 || sign == -1);
++    if (count == 1)
++        return apply_feature_single<sign>(j, acc, &weights[usize(indices[0]) * Dimensions]);
+     int i = 0;
+ #if defined(USE_PAIRED_WIDENING_ADD)

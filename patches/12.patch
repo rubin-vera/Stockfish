@@ -1,0 +1,19 @@
+Pack board nibbles with independent byte arithmetic
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -99,12 +99,6 @@
+ inline std::array<u8, 32> pack_pieces(const std::array<Piece, SQUARE_NB>& arr) {
+     std::array<u8, 32> p;
+-    for (int k = 0; k < 32; k += 8)
+-    {
+-        u64 a, b;
+-        memcpy(&a, &arr[k], 8);
+-        memcpy(&b, &arr[k + 32], 8);
+-        a |= b << 4;
+-        memcpy(&p[k], &a, 8);
+-    }
++    for (int k = 0; k < 32; ++k)
++        p[k] = u8(unsigned(arr[k]) + 16u * unsigned(arr[k + 32]));
+     return p;
+ }

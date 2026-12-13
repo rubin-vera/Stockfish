@@ -1,0 +1,11 @@
+Skip unreachable capture generators using empty-board rays
+
+--- a/src/movegen.cpp
++++ b/src/movegen.cpp
+@@ -202,4 +202,6 @@
+     {
+         Square   from = pop_lsb(bb);
++        if (!(Attacks::attacks_bb(Pt, from) & target))
++            continue;
+         Bitboard b    = Attacks::attacks_bb(Pt, from, pos.pieces()) & target;
+ 

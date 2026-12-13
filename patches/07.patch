@@ -1,0 +1,25 @@
+Fold the SEE pin filter into the attacker availability test
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1474,17 +1474,8 @@
+         attackers &= occupied;
+ 
+-        // If stm has no more attackers then give up: stm loses
+-        if (!(stmAttackers = attackers & pieces(stm)))
++        const Bitboard forbidden = (pinners(~stm) & occupied) ? blockers_for_king(stm) : 0;
++        stmAttackers = attackers & pieces(stm) & ~forbidden;
++        if (!stmAttackers)
+             break;
+-
+-        // Don't allow pinned pieces to attack as long as there are
+-        // pinners on their original square.
+-        if (pinners(~stm) & occupied)
+-        {
+-            stmAttackers &= ~blockers_for_king(stm);
+-
+-            if (!stmAttackers)
+-                break;
+-        }
+ 
+         res ^= 1;

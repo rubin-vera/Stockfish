@@ -1,0 +1,11 @@
+Bypass the prior state load for short repetition windows
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1574,4 +1574,6 @@
+ // This function accurately matches the outcome of is_draw() over all legal moves.
+ bool Position::upcoming_repetition(int ply) const {
++    if (st->repWindow < 3)
++        return false;
+     Key originalKey = st->key;
+     Key other       = originalKey ^ stateInfos[(stateIdx - 1) & (MAX_HIST - 1)].key ^ Zobrist::side;

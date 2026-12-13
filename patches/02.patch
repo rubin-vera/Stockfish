@@ -1,0 +1,35 @@
+Use stable sorting networks for two to four first-stage moves
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -374,5 +374,29 @@
+             endCur = generate_and_score<CAPTURES>();
+ 
+-        partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
++        if (const auto n = endCur - cur; n <= 4)
++        {
++            // Adjacent exchanges preserve the generation order on ties.
++            auto exchange = [&](int i) {
++                const ExtMove a = cur[i], b = cur[i + 1];
++                const bool flip = a.value < b.value;
++                cur[i]     = flip ? b : a;
++                cur[i + 1] = flip ? a : b;
++            };
++            if (n >= 2)
++                exchange(0);
++            if (n >= 3)
++            {
++                exchange(1);
++                exchange(0);
++            }
++            if (n == 4)
++            {
++                exchange(2);
++                exchange(1);
++                exchange(0);
++            }
++        }
++        else
++            partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
+ 
+         stage = first_stage;

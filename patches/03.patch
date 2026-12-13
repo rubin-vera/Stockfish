@@ -1,0 +1,17 @@
+Overlap black PSQ row fetches with white accumulation
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -742,5 +742,11 @@
+     PSQFeatureSet::append_changed_indices(BLACK, black_ksq, target_state.dirtyPiece,
+                                           psq_removed[BLACK], psq_added[BLACK]);
+-
++    const auto* blackRows = featureTransformer.psq_weights(blackBlock);
++    auto warmBlack = [&](const auto& rows) {
++        for (usize i = 0; i < rows.size(); ++i)
++            prefetch(blackRows + usize(rows[i]) * Dimensions);
++    };
++    warmBlack(psq_removed[BLACK]);
++    warmBlack(psq_added[BLACK]);
+     apply_combined(WHITE, featureTransformer, computed, target_state, psq_added[WHITE],
+                    psq_removed[WHITE], thr_added[WHITE], thr_removed[WHITE],

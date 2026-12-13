@@ -1,0 +1,27 @@
+Select TT victim by parallel pairwise comparisons
+
+--- a/src/tt.cpp
++++ b/src/tt.cpp
+@@ -293,15 +293,11 @@
+ 
+     // Find an entry to be replaced according to the replacement strategy
+-    int replace      = 0;
+-    int replaceValue = tte[0].depth8 - 8 * tte[0].relative_age(generation8);
+-    for (int i = 1; i < ClusterSize; ++i)
+-    {
+-        const int value = tte[i].depth8 - 8 * tte[i].relative_age(generation8);
+-        if (replaceValue > value)
+-        {
+-            replace      = i;
+-            replaceValue = value;
+-        }
+-    }
++    static_assert(ClusterSize == 3);
++    const auto score = [&](int i) {
++        return tte[i].depth8 - 8 * tte[i].relative_age(generation8);
++    };
++    const int a = score(0), b = score(1), c = score(2);
++    // A tie always favors the earlier slot.
++    const int replace = int((b < a) & (b <= c)) + 2 * int((c < a) & (c < b));
+ 
+     return {false, TTData{Move::none(), VALUE_NONE, VALUE_NONE, DEPTH_NONE, BOUND_NONE, false},

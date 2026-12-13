@@ -1,0 +1,15 @@
+Intersect pinned rays with destinations before slider lookup
+
+--- a/src/movegen.cpp
++++ b/src/movegen.cpp
+@@ -213,6 +213,8 @@
+         {
+             Square   from = pop_lsb(bb);
+-            Bitboard b    = Attacks::attacks_bb(Pt, from, pos.pieces()) & target;
+-            b &= Attacks::line_bb(ksq, from);
++            const Bitboard allowed = target & Attacks::line_bb(ksq, from);
++            if (!allowed)
++                continue;
++            Bitboard b = Attacks::attacks_bb(Pt, from, pos.pieces()) & allowed;
+ 
+             moveList = splat_moves(moveList, from, b);

@@ -1,0 +1,10 @@
+Shift packed board to offset 256 and use a 288-byte state stride
+
+--- a/src/position.h
++++ b/src/position.h
+@@ -63,4 +63,5 @@
+     Piece              capturedPiece;
+     int                repetition;
++    u64                placementPadding;
+     std::array<u8, 32> piecePlacement;
+ };

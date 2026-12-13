@@ -1,0 +1,24 @@
+Reduce threats in a balanced tree with direct king lookup
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -578,10 +578,13 @@
+ 
+     Bitboard occ            = pieces() ^ square<KING>(sideToMove);
+-    st->threats[ALL_PIECES] = st->threats[PAWN]    = xattacks_by(PAWN, ~sideToMove, occ);
+-    st->threats[ALL_PIECES] |= st->threats[KNIGHT] = xattacks_by(KNIGHT, ~sideToMove, occ);
+-    st->threats[ALL_PIECES] |= st->threats[BISHOP] = xattacks_by(BISHOP, ~sideToMove, occ);
+-    st->threats[ALL_PIECES] |= st->threats[ROOK]   = xattacks_by(ROOK, ~sideToMove, occ);
+-    st->threats[ALL_PIECES] |= st->threats[QUEEN]  = xattacks_by(QUEEN, ~sideToMove, occ);
+-    st->threats[ALL_PIECES] |= st->threats[KING]   = xattacks_by(KING, ~sideToMove, occ);
++    auto* t = st->threats;
++    const Color enemy = ~sideToMove;
++    t[PAWN]   = xattacks_by(PAWN, enemy, occ);
++    t[KNIGHT] = xattacks_by(KNIGHT, enemy, occ);
++    t[BISHOP] = xattacks_by(BISHOP, enemy, occ);
++    t[ROOK]   = xattacks_by(ROOK, enemy, occ);
++    t[QUEEN]  = xattacks_by(QUEEN, enemy, occ);
++    t[KING]   = attacks_bb(KING, square<KING>(enemy));
++    t[ALL_PIECES] = ((t[PAWN] | t[KNIGHT]) | (t[BISHOP] | t[ROOK])) | (t[QUEEN] | t[KING]);
+ }
+ 

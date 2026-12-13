@@ -1,0 +1,31 @@
+Suppress SEE x-ray queries without surviving compatible sliders
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1498,5 +1498,7 @@
+             occupied ^= least_significant_square_bb(bb);
+ 
+-            attackers |= attacks_bb(BISHOP, to, occupied) & pieces(BISHOP, QUEEN);
++            const Bitboard remaining = pieces(BISHOP, QUEEN) & occupied;
++            if (remaining)
++                attackers |= attacks_bb(BISHOP, to, occupied) & remaining;
+         }
+ 
+@@ -1514,5 +1516,7 @@
+             occupied ^= least_significant_square_bb(bb);
+ 
+-            attackers |= attacks_bb(BISHOP, to, occupied) & pieces(BISHOP, QUEEN);
++            const Bitboard remaining = pieces(BISHOP, QUEEN) & occupied;
++            if (remaining)
++                attackers |= attacks_bb(BISHOP, to, occupied) & remaining;
+         }
+ 
+@@ -1523,5 +1527,7 @@
+             occupied ^= least_significant_square_bb(bb);
+ 
+-            attackers |= attacks_bb(ROOK, to, occupied) & pieces(ROOK, QUEEN);
++            const Bitboard remaining = pieces(ROOK, QUEEN) & occupied;
++            if (remaining)
++                attackers |= attacks_bb(ROOK, to, occupied) & remaining;
+         }
+ 

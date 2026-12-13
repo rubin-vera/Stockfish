@@ -1,0 +1,13 @@
+Decode packed TT hits with priority masks instead of trailing-zero count
+
+--- a/src/tt.cpp
++++ b/src/tt.cpp
+@@ -281,6 +281,6 @@
+     if (matches)
+     {
+-        static_assert(KeyBits == 21, "Index computation below assumes KeyBits == 21");
+-        const int i = (int(lsb(matches)) >> 4) - 1;
++        const int i = (matches & (1ULL << (KeyBits - 1))) ? 0
++                    : (matches & (1ULL << (2 * KeyBits - 1))) ? 1 : 2;
+         // This gap is the main place for read races.
+         // After `read()` completes, that copy is final, but may be self-inconsistent.

@@ -1,0 +1,17 @@
+Warm distant continuation entries in a separate quiet move pass
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -285,4 +285,12 @@
+       Type == QUIETS && ply < LOW_PLY_HISTORY_SIZE ? &(*lowPlyHistory)[ply] : nullptr;
+ 
++    if constexpr (Type == QUIETS)
++        for (const Move move : ml)
++        {
++            const Piece pc = pos.moved_piece(move);
++            prefetch(&(*ch3)[pc][move.to_sq()]);
++            prefetch(&(*ch5)[pc][move.to_sq()]);
++        }
++
+     ExtMove* it = cur;
+     for (const Move move : ml)

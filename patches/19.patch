@@ -1,0 +1,18 @@
+Skip SIMD partition and sort for quiet lists below the cutoff
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -159,4 +159,13 @@
+     if (end - begin <= 1)
+         return;
++
++    if (limit != std::numeric_limits<int>::min())
++    {
++        int maximum = std::numeric_limits<int>::min();
++        for (auto* q = begin; q != end; ++q)
++            maximum = maximum < q->value ? q->value : maximum;
++        if (maximum < limit)
++            return;
++    }
+ 
+     ExtMove *sortedEnd = begin, *p = begin;

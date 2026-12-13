@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// build.py targets the native CPU. Leave benchmark width selection independent.
+#if defined(__AVX512VNNI__) && !defined(MERIDIAN_VNNI)
+#define MERIDIAN_VNNI 512
+#endif
 #include "tiny.hpp"
 #include "prob.hpp"
 #include "hybrid.hpp"
@@ -111,9 +115,15 @@ int main(int argc, char **argv) {
     unique_ptr<Search> engine = make_unique<AB>(backend, mb);
     string path = (filesystem::absolute(argv[0]).parent_path() / "tiny.mrd").string();
     bool ready = false;
-    try {
-        backend.load(path);
+    auto loadModel = [&](const string &file) {
+        backend.load(file);
+        ready = false;
+        tiny::q8::prepare();
+        tiny::q8::self_test();
         ready = true;
+    };
+    try {
+        loadModel(path);
     } catch (exception &ex) {
         cerr << ex.what() << endl;
     }
@@ -139,6 +149,7 @@ int main(int argc, char **argv) {
                     << "id name Meridian 0.2\nid author Meridian contributors\n"
                     << "option name Hash type spin default 256 min 1 max 1024\n"
                     << "option name Search type combo default AB var AB var Prob var Hybrid\n"
+                    << "option name Backend type combo default FP32 var FP32 var Dense8 var Tower8\n"
                     << "option name EvalFile type string default " << path << "\n"
                     << "option name Clear Hash type button\nuciok" << endl;
                 continue;
@@ -165,9 +176,23 @@ int main(int argc, char **argv) {
                     mb = clamp(stoi(v), 1, 1024);
                     s.resize(mb);
                 } else if (name == "EvalFile") {
-                    backend.load(v);
-                    ready = true;
+                    loadModel(v);
                     path = v;
+                } else if (name == "Backend") {
+                    if (v == "FP32")
+                        tiny::q8::mode = tiny::q8::FP;
+                    else if (v == "Dense8")
+                        tiny::q8::mode = tiny::q8::Dense;
+                    else if (v == "Tower8")
+                        tiny::q8::mode = tiny::q8::Tower;
+                    else
+                        throw runtime_error("unknown backend");
+                    // The common s.clear() below invalidates search and NN entries.
+                    cout << "info string backend " << v;
+                    if (v != "FP32")
+                        cout << (MERIDIAN_VNNI == 512 ? " VNNI512" :
+                                 MERIDIAN_VNNI == 256 ? " VNNI256" : " AVX2");
+                    cout << endl;
                 } else if (name == "Search") {
                     if (v == kind) {
                         s.clear();

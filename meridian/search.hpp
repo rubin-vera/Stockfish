@@ -137,8 +137,11 @@ struct Search {
         int previous = 0;
         for (int d = 1; d <= l.depth; d++) {
             int score = iteration(p, d, previous);
-            if (stop)
+            if (stop) {
+                if (simulations && !frontiers && pv[0].len)
+                    best = pv[0].m[0];
                 break;
+            }
             previous = score;
             if (pv[0].len)
                 best = pv[0].m[0];

@@ -1,8 +1,9 @@
-"""Paired fixed-node matches against Stockfish 15.0. Run from the branch root."""
+"""Paired fixed-node or mixed-clock matches against Stockfish 15.0. Run from the branch root."""
 import argparse
 import json
 import math
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from bench import Engine
@@ -86,6 +87,9 @@ def play(job):
         for e in players:
             e.command("ucinewgame\nisready", "readyok")
         moves = book[i].split()
+        remaining = args.base_ms * 1_000_000
+        timed_out = False
+        counts = []
         while True:
             pos = "position startpos moves " + " ".join(moves)
             result = ref.command(pos + "\nstatus", "status")[-1].split()[1]
@@ -94,13 +98,29 @@ def play(job):
             e = players[len(moves) % 2]
             if e is not ref:
                 e.send(pos)
-            line = e.command(f"go nodes {args.nodes}", "bestmove")[-1]
+            if e is ref and args.base_ms:
+                color = "b" if side else "w"
+                cmd = f"go {color}time {remaining // 1_000_000} {color}inc {args.inc_ms}"
+                start = time.monotonic_ns()
+                lines = e.command(cmd, "bestmove")
+                remaining -= time.monotonic_ns() - start
+                if remaining <= 0:
+                    timed_out = True
+                    result = "1-0" if side else "0-1"
+                    break
+                remaining += args.inc_ms * 1_000_000
+                counts.extend(int(x.split()[3]) for x in lines if x.startswith("info string nodes "))
+                line = lines[-1]
+            else:
+                line = e.command(f"go nodes {args.nodes}", "bestmove")[-1]
             move = line.split()[1]
             if move in ("0000", "(none)"):
                 raise RuntimeError((pos, line))
             moves.append(move)
         score = {"1-0": 1, "1/2-1/2": .5, "0-1": 0}[result]
         rec = dict(pair=i, white="SF15" if side else "Prob", result=result,
+                   base_ms=args.base_ms, inc_ms=args.inc_ms, timeout=timed_out,
+                   meridian_nodes=counts, remaining_ms=remaining // 1_000_000,
                    points=1-score if side else score, nodes=args.nodes, moves=moves)
         tmp = dest.with_suffix(".tmp")
         tmp.write_text(json.dumps(rec))
@@ -118,18 +138,28 @@ if __name__ == "__main__":
     parser.add_argument("--pairs", type=int, choices=range(1, len(book)+1), default=16)
     parser.add_argument("--workers", type=int, default=32)
     parser.add_argument("--out", default="sf15-results")
+    parser.add_argument("--base-ms", type=int, default=0, help="Meridian only, 0 uses fixed nodes")
+    parser.add_argument("--inc-ms", type=int, default=0)
     args = parser.parse_args()
+    if args.nodes <= 0 or min(args.base_ms, args.inc_ms) < 0 or (args.inc_ms and not args.base_ms):
+        parser.error("Invalid node or clock settings")
     root = Path(args.out) / str(args.nodes)
+    if args.base_ms:
+        root = root / f"prob-{args.base_ms}+{args.inc_ms}"
     root.mkdir(parents=True, exist_ok=True)
-    scores = []
+    scores, nodes, flags = [], [], 0
     with ThreadPoolExecutor(args.workers) as pool:
         jobs = [pool.submit(play, (i, side)) for i in range(args.pairs) for side in (0, 1)]
         for future in as_completed(jobs):
             rec = future.result()
+            nodes.extend(rec.get("meridian_nodes", []))
+            flags += rec.get("timeout", False)
             scores.append(rec["points"])
             print(f'{len(scores)}/{len(jobs)} pair {rec["pair"]} White {rec["white"]} '
                   f'{rec["result"]} | Prob {scores.count(1)}W {scores.count(.5)}D '
                   f'{scores.count(0)}L', flush=True)
+    if args.base_ms:
+        print(f"Prob time losses {flags}, mean nodes/move {sum(nodes)/max(1,len(nodes)):,.0f}")
     p = sum(scores)/len(scores)
     print(f"Meridian score {p:.2%}")
     if 0 < p < 1:

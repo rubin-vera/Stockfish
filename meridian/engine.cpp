@@ -6,6 +6,7 @@
 #include "tiny.hpp"
 #include "prob.hpp"
 #include "hybrid.hpp"
+#include "puct.hpp"
 #include <thread>
 #include <filesystem>
 #include <iomanip>
@@ -148,7 +149,7 @@ int main(int argc, char **argv) {
                 osyncstream(cout)
                     << "id name Meridian 0.2\nid author Meridian contributors\n"
                     << "option name Hash type spin default 256 min 1 max 1024\n"
-                    << "option name Search type combo default AB var AB var Prob var Hybrid\n"
+                    << "option name Search type combo default AB var AB var Prob var Hybrid var PUCT\n"
                     << "option name Backend type combo default FP32 var FP32 var Dense8 var Tower8\n"
                     << "option name EvalFile type string default " << path << "\n"
                     << "option name Clear Hash type button\nuciok" << endl;
@@ -202,6 +203,8 @@ int main(int argc, char **argv) {
                         engine = make_unique<AB>(backend, mb);
                     else if (v == "Prob")
                         engine = make_unique<Prob>(backend, mb);
+                    else if (v == "PUCT")
+                        engine = make_unique<Puct>(backend, mb);
                     else if (v == "Hybrid")
                         engine = make_unique<Hybrid>(backend, mb);
                     else

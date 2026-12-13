@@ -1,0 +1,13 @@
+Eliminate overlapping full-width dirty-list writes
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1234,7 +1234,7 @@
+ 
+     const __m512i dirties =
+       _mm512_ternarylogic_epi32(template_v, threat_squares, threat_pieces, 254 /* A | B | C */);
+-    _mm512_storeu_si512(write, dirties);
++    _mm512_mask_storeu_epi32(write, __mmask16((1u << dt_count) - 1), dirties);
+ }
+ #endif
+ 

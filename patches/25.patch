@@ -1,0 +1,19 @@
+Build sparse index masks with parallel bit deposits
+
+--- a/src/nnue/nnz_helper.h
++++ b/src/nnue/nnz_helper.h
+@@ -74,9 +74,11 @@
+     #if defined(USE_AVX512ICL)
+             const __m512i increment = _mm512_set1_epi16(32);
+ 
+-            // Get a bitmask and gather non zero indices
+-            const __m512i   inputV01 = _mm512_packs_epi32(neurons1, neurons2);
+-            const __mmask32 nnzMask  = _mm512_test_epi16_mask(inputV01, inputV01);
++            // Preserve the per-128-bit-lane ordering of packs_epi32.
++            const unsigned lo = _mm512_test_epi32_mask(neurons1, neurons1);
++            const unsigned hi = _mm512_test_epi32_mask(neurons2, neurons2);
++            const __mmask32 nnzMask = _pdep_u32(lo, 0x0F0F0F0Fu)
++                                     | _pdep_u32(hi, 0xF0F0F0F0u);
+ 
+             // Avoid _mm512_mask_compressstoreu_epi16() as it's 256 uOps on Zen4
+             __m512i nnzIndices = _mm512_maskz_compress_epi16(nnzMask, indices);

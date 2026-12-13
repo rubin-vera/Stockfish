@@ -1,0 +1,28 @@
+Partition quiet moves with scalar stable insertion only
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -395,7 +395,22 @@
+             cur    = endBadMoves;
+             endCur = generate_and_score<QUIETS>();
+ 
+-            partial_insertion_sort(cur, endCur, -3560 * depth);
++            {
++                ExtMove* tail = cur;
++                for (auto* p = cur; p < endCur; ++p)
++                    if (p->value >= -3560 * depth)
++                    {
++                        const ExtMove item = *p;
++                        *p = *tail;
++                        auto* q = tail++;
++                        while (q != cur && q[-1].value < item.value)
++                        {
++                            *q = q[-1];
++                            --q;
++                        }
++                        *q = item;
++                    }
++            }
+ 
+             stage = GOOD_QUIET;
+             [[fallthrough]];

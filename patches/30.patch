@@ -1,0 +1,19 @@
+Stream weights in reverse tile order on incremental updates
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -619,8 +619,14 @@
+     for (int i = 0; i < AddedCount; ++i)
+         addedWeights[i] = &psqWeights[usize(psqAdded[i]) * Dimensions];
+ 
++#if defined(USE_AVX512)
++    for (IndexType end = Dimensions; end; end -= Tiling::TileHeight)
++    {
++        const IndexType j = end - Tiling::TileHeight;
++#else
+     for (IndexType j = 0; j < Dimensions; increment_index(j))
+     {
++#endif
+         Tile acc = load_tile(j, fromAcc.data());
+ 
+         acc = apply_combined_features(j, acc, removedWeights, thrRemoved, addedWeights, thrAdded,

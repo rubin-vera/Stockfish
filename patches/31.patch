@@ -1,0 +1,20 @@
+Replace single-row sign shifts with byte compare and interleave
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -395,8 +395,15 @@
+     {
+         const vec_t weight = vec_load(reinterpret_cast<const vec_t*>(data) + k / 2);
+         #if defined(USE_PAIRED_WIDENING_ADD)
++            #if defined(USE_AVX512)
++        const auto mask = _mm512_cmpgt_epi8_mask(zero, weight);
++        const auto signs = _mm512_movm_epi8(mask);
++        const vec_t lo = vec_unpacklo_8(weight, signs);
++        const vec_t hi = vec_unpackhi_8(weight, signs);
++            #else
+         const vec_t lo = vec_srai_16(vec_unpacklo_8(zero, weight), 8);
+         const vec_t hi = vec_srai_16(vec_unpackhi_8(zero, weight), 8);
++            #endif
+         #else
+         // Plain SSE2: one compare gives the sign bytes for both halves
+         const vec_t signs = _mm_cmpgt_epi8(zero, weight);

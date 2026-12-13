@@ -1,0 +1,14 @@
+Reorder pawn-pair deltas next to moved-piece metadata
+
+--- a/src/types.h
++++ b/src/types.h
+@@ -353,8 +353,8 @@
+ 
+ struct Dirties {
+     DirtyPiece     dirtyPiece;
++    DirtyPawnPairs dirtyPawnPairs;
+     DirtyThreats   dirtyThreats;
+-    DirtyPawnPairs dirtyPawnPairs;
+ };
+ 
+     #define ENABLE_INCR_OPERATORS_ON(T) \

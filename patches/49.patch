@@ -1,0 +1,13 @@
+Eagerly populate threat maps while slider data is hot
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -570,7 +570,7 @@
+     st->checkSquares[QUEEN]  = st->checkSquares[BISHOP] | st->checkSquares[ROOK];
+     st->checkSquares[KING]   = 0;
+ 
+-    st->threats[ALL_PIECES] = 0;
++    compute_threats();
+ }
+ 
+ 

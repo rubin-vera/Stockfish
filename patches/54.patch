@@ -1,0 +1,28 @@
+Sort short capture lists by stable rank scatter
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -373,7 +373,22 @@
+         else
+             endCur = generate_and_score<CAPTURES>();
+ 
+-        partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
++        if (const int n = int(endCur - cur); n >= 2 && n <= 8)
++        {
++            ExtMove ranked[8];
++            for (int i = 0; i < n; ++i)
++            {
++                int rank = 0;
++                for (int j = 0; j < n; ++j)
++                    rank += (cur[j].value > cur[i].value)
++                          | ((j < i) & (cur[j].value == cur[i].value));
++                ranked[rank] = cur[i];
++            }
++            for (int i = 0; i < n; ++i)
++                cur[i] = ranked[i];
++        }
++        else
++            partial_insertion_sort(cur, endCur, std::numeric_limits<int>::min());
+ 
+         stage = first_stage;
+         goto dispatch;

@@ -1,0 +1,30 @@
+Fuse normal capture undo into a direct board and bitboard restore
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1148,6 +1148,25 @@
+     assert(empty(from) || m.type_of() == CASTLING);
+     assert(type_of(st->capturedPiece) != KING);
+ 
++    if (m.type_of() == NORMAL && st->capturedPiece)
++    {
++        const Piece victim = st->capturedPiece;
++        board[from] = pc;
++        board[to] = victim;
++        byTypeBB[ALL_PIECES] ^= from;
++        byTypeBB[type_of(pc)] ^= (from | to);
++        byTypeBB[type_of(victim)] ^= to;
++        byColorBB[us] ^= (from | to);
++        byColorBB[~us] ^= to;
++        ++pieceCount[victim];
++        ++pieceCount[make_piece(~us, ALL_PIECES)];
++        stateIdx = (stateIdx - 1) & (MAX_HIST - 1);
++        st = &stateInfos[stateIdx];
++        --gamePly;
++        assert(pos_is_ok());
++        return;
++    }
++
+     if (m.type_of() == PROMOTION)
+     {
+         assert(relative_rank(us, to) == RANK_8);

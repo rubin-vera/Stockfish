@@ -1,0 +1,18 @@
+Move the TT probe ahead of shared correction loads
+
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -859,12 +859,11 @@
+     (ss + 2)->cutoffCnt = 0;
+     (ss + 1)->priorNMPFailHigh = 0;
+ 
+-    const auto correctionValue = correction_value(*this, pos, ss);
+-
+     // Step 4. Transposition table lookup
+     excludedMove                   = ss->excludedMove;
+     posKey                         = pos.key();
+     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
++    const auto correctionValue = correction_value(*this, pos, ss);
+ 
+     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
+ 

@@ -1,0 +1,19 @@
+Reuse parent packed placement for quiet moves instead of reading board
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1104,7 +1104,13 @@
+     // Update king attacks used for fast check detection
+     set_extra_bitboards();
+ 
+-    st->piecePlacement = pack_pieces(board);
++    if (!captured && m.type_of() == NORMAL)
++    {
++        st->piecePlacement = previousSt->piecePlacement;
++        swap_nibble(st->piecePlacement, from, to);
++    }
++    else
++        st->piecePlacement = pack_pieces(board);
+ 
+     // Calculate the repetition info. It is the ply distance from the previous
+     // occurrence of the same position, negative in the 3-fold case, or zero

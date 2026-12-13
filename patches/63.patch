@@ -1,0 +1,12 @@
+Favor wide auto-vectorization throughout the engine
+
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -724,6 +724,7 @@
+ 	CXXFLAGS += -O3 -funroll-loops -fno-stack-protector
+ 
+ 	ifeq ($(comp),gcc)
++		CXXFLAGS += -mprefer-vector-width=512 -fvect-cost-model=dynamic
+ 		ifeq ($(OS), Android)
+ 			CXXFLAGS += -fno-gcse -mthumb -march=armv7-a -mfloat-abi=softfp
+ 		endif

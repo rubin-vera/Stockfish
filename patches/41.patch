@@ -1,0 +1,21 @@
+Bypass dirty threat expansion for empty and singleton masks
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1213,6 +1213,16 @@
+                             DirtyThreats*   dts) {
+     static_assert(sizeof(DirtyThreat) == 4);
+ 
++    if (!mask)
++        return;
++    if (!more_than_one(mask))
++    {
++        const Square sq = lsb(mask);
++        const u32 bits = dt_template.raw() | (u32(sq) << SqShift)
++                       | (u32(p.piece_on(sq)) << PcShift);
++        std::memcpy(dts->list.make_space(1), &bits, sizeof(bits));
++        return;
++    }
+     const __m512i board    = _mm512_loadu_si512(p.piece_array().data());
+     const int     dt_count = popcount(mask);
+     assert(dt_count <= 16);

@@ -1,0 +1,12 @@
+Pad refresh-cache entries to break power-of-two set conflicts
+
+--- a/src/nnue/nnue_accumulator.h
++++ b/src/nnue/nnue_accumulator.h
+@@ -62,6 +62,7 @@
+         std::array<BiasType, L1>     accumulation;
+         std::array<Piece, SQUARE_NB> pieces;
+         Bitboard                     pieceBB;
++        unsigned char skew[CacheLineSize];
+ 
+         // To initialize a refresh entry, we set all its bitboards empty,
+         // so we put the biases in the accumulation, without any weights on top

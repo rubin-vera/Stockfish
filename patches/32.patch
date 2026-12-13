@@ -1,0 +1,16 @@
+Subtract odd NNUE rows by two independent widening passes
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -547,10 +547,7 @@
+                                          Tile      acc,
+                                          const i8* removed,
+                                          const i8* added) {
+-#if defined(USE_PAIRED_WIDENING_ADD)
+-    if (removed && added)
+-        return apply_feature_diff(acc, added, removed);
+-#endif
++    // Keep opposite signs on separate widening paths.
+     if (removed)
+         acc = apply_feature_single<-1>(j, acc, removed);
+     if (added)

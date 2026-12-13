@@ -1,0 +1,20 @@
+Split joint perspective updates into independent forward passes
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -98,13 +98,8 @@
+     const usize last_white = find_last_usable_accumulator(WHITE, pos);
+     const usize last_black = find_last_usable_accumulator(BLACK, pos);
+ 
+-    if (accumulators[last_white].computed[WHITE] && accumulators[last_black].computed[BLACK])
+-        forward_update_incremental_both(pos, featureTransformer, last_white, last_black);
+-    else
+-    {
+-        evaluate_side(WHITE, pos, featureTransformer, cache, last_white);
+-        evaluate_side(BLACK, pos, featureTransformer, cache, last_black);
+-    }
++    evaluate_side(WHITE, pos, featureTransformer, cache, last_white);
++    evaluate_side(BLACK, pos, featureTransformer, cache, last_black);
+ }
+ 
+ void AccumulatorStack::evaluate_side(Color                     perspective,

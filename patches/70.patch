@@ -1,0 +1,22 @@
+Use one GCC LTO partition for all hot paths
+
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -946,16 +946,7 @@
+ # GCC on some systems.
+ 	else ifeq ($(comp),gcc)
+ 		ifeq ($(gccisclang),)
+-			# lto-partition=balanced is much faster on multi-core systems and
+-			# has not been observed to reduce performance for gcc > 13.
+-			# It is however not compatible with universal builds.
+-			ifeq ($(UNIVERSAL_SLICE),true)
+-				CXXFLAGS += -flto -flto-partition=one
+-			else ifeq ($(shell test "$(gccmajorv)" -le 13 2>/dev/null && echo true),true)
+-				CXXFLAGS += -flto -flto-partition=one
+-			else
+-				CXXFLAGS += -flto -flto-partition=balanced
+-			endif
++			CXXFLAGS += -flto -flto-partition=one
+ 			LDFLAGS += $(CXXFLAGS) -flto=jobserver
+ 		else
+ 			CXXFLAGS += -flto=full

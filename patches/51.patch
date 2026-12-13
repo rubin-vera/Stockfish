@@ -1,0 +1,17 @@
+Route sparse destination sets around AVX512 byte compression
+
+--- a/src/movegen.cpp
++++ b/src/movegen.cpp
+@@ -52,6 +52,12 @@
+ inline Move* splat_moves(Move* moveList, Square from, Bitboard to_bb) {
+     assert(popcount(to_bb) <= 32);  // Q can attack up to 27 squares
+ 
++    if (!more_than_one(to_bb))
++    {
++        if (to_bb)
++            *moveList++ = Move(from, lsb(to_bb));
++        return moveList;
++    }
+     const __m512i fromVec = _mm512_set1_epi16(Move(from, SQUARE_ZERO).raw());
+     const __m512i toSquares =
+       _mm512_cvtepi8_epi16(_mm512_castsi512_si256(_mm512_maskz_compress_epi8(to_bb, AllSquares)));

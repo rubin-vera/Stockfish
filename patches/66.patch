@@ -1,0 +1,12 @@
+Raise inlining budget across translation units
+
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -724,6 +724,7 @@
+ 	CXXFLAGS += -O3 -funroll-loops -fno-stack-protector
+ 
+ 	ifeq ($(comp),gcc)
++		CXXFLAGS += -finline-limit=1200 --param=inline-unit-growth=80
+ 		ifeq ($(OS), Android)
+ 			CXXFLAGS += -fno-gcse -mthumb -march=armv7-a -mfloat-abi=softfp
+ 		endif

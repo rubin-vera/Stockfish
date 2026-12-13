@@ -1,0 +1,28 @@
+Use unsigned low products and explicit shift in feature activation
+
+--- a/src/nnue/nnue_feature_transformer.h
++++ b/src/nnue/nnue_feature_transformer.h
+@@ -292,6 +292,15 @@
+                                                   23, 25, 27, 29, 31);
+                 vec_t result = wasm_u8x16_shr(merged, 1);
+     #else
++    #if defined(USE_AVX512)
++                const auto clamp = [&](vec_t v) {
++                    return vec_max_16(vec_min_16(v, FtMax), Zero);
++                };
++                const auto mul = [&](vec_t a, vec_t b) {
++                    return _mm512_srli_epi16(_mm512_mullo_epi16(clamp(a), clamp(b)), 9);
++                };
++                vec_t result = vec_packus_16(mul(acc0a, acc1a), mul(acc0b, acc1b));
++    #else
+                 vec_t sum0a = vec_slli_16(vec_max_16(vec_min_16(acc0a, FtMax), Zero), shift);
+                 vec_t sum0b = vec_slli_16(vec_max_16(vec_min_16(acc0b, FtMax), Zero), shift);
+                 vec_t sum1a = vec_min_16(acc1a, FtMax);
+@@ -301,6 +310,7 @@
+                 vec_t pb = vec_mulhi_16(sum0b, sum1b);
+ 
+                 vec_t result = vec_packus_16(pa, pb);
++    #endif
+     #endif
+ 
+                 packed[k] = out[j + k] = result;

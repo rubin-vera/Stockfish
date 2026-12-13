@@ -1,0 +1,19 @@
+Generate singleton king captures by reverse attack query
+
+--- a/src/movegen.cpp
++++ b/src/movegen.cpp
+@@ -259,7 +259,13 @@
+         target = ~pos.pieces(us);
+ 
+     Bitboard b = Attacks::attacks_bb(KING, ksq) & target;
+-    if (b)
++    if (Type == CAPTURES && b && !more_than_one(b))
++    {
++        const Square to = lsb(b);
++        if (!(pos.attackers_to(to, pos.pieces() ^ ksq) & pos.pieces(~us)))
++            *moveList++ = Move(ksq, to);
++    }
++    else if (b)
+         moveList = splat_moves(moveList, ksq, b & ~pos.threats_by(ALL_PIECES));
+ 
+     if (Type == QUIETS && pos.can_castle(us & ANY_CASTLING))

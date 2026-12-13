@@ -1,0 +1,12 @@
+Place hot loops and functions on 64-byte fetch boundaries
+
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -724,6 +724,7 @@
+ 	CXXFLAGS += -O3 -funroll-loops -fno-stack-protector
+ 
+ 	ifeq ($(comp),gcc)
++		CXXFLAGS += -falign-functions=64:32 -falign-loops=64:32 -falign-jumps=32:16
+ 		ifeq ($(OS), Android)
+ 			CXXFLAGS += -fno-gcse -mthumb -march=armv7-a -mfloat-abi=softfp
+ 		endif

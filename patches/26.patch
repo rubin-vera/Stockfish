@@ -1,0 +1,15 @@
+Use native word compression stores for sparse indices
+
+--- a/src/nnue/nnz_helper.h
++++ b/src/nnue/nnz_helper.h
+@@ -78,9 +78,7 @@
+             const __m512i   inputV01 = _mm512_packs_epi32(neurons1, neurons2);
+             const __mmask32 nnzMask  = _mm512_test_epi16_mask(inputV01, inputV01);
+ 
+-            // Avoid _mm512_mask_compressstoreu_epi16() as it's 256 uOps on Zen4
+-            __m512i nnzIndices = _mm512_maskz_compress_epi16(nnzMask, indices);
+-            _mm512_storeu_si512(info.nnz + count, nnzIndices);
++            _mm512_mask_compressstoreu_epi16(info.nnz + count, nnzMask, indices);
+ 
+             count += popcount(nnzMask);
+             indices = _mm512_add_epi16(indices, increment);

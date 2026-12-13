@@ -1,0 +1,16 @@
+Preload the dense network head during sparse propagation
+
+--- a/src/nnue/nnue_architecture.h
++++ b/src/nnue/nnue_architecture.h
+@@ -98,6 +98,11 @@
+ 
+         Buffer buffer;
+ 
++#if defined(USE_AVX512)
++        const auto* dense = reinterpret_cast<const char*>(&fc_1);
++        for (usize offset = 0; offset < sizeof(fc_1); offset += 64)
++            _mm_prefetch(dense + offset, _MM_HINT_T0);
++#endif
+         fc_0.propagate(transformedFeatures, buffer.fc_0_out, nnzInfo);
+ #if defined(USE_PAIR_ACTIVATIONS)
+         ac_sqr_0.propagate_pair(buffer.fc_0_out, buffer.concat_buffer,

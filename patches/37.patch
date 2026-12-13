@@ -1,0 +1,13 @@
+Interleave dirty metadata before the aligned accumulator body
+
+--- a/src/nnue/nnue_accumulator.h
++++ b/src/nnue/nnue_accumulator.h
+@@ -88,7 +88,7 @@
+ };
+ 
+ 
+-struct AccumulatorState: public Accumulator, Dirties {
++struct AccumulatorState: public Dirties, Accumulator {
+     PSQFeatureSet::BlockState blockBefore;
+ };
+ 

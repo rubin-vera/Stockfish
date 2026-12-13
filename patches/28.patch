@@ -1,0 +1,29 @@
+Stage transformer stores before a separate sparse index pass
+
+--- a/src/nnue/nnue_feature_transformer.h
++++ b/src/nnue/nnue_feature_transformer.h
+@@ -253,7 +253,7 @@
+ 
+         for (IndexType j = 0; j < NumOutputChunks; j += 2)
+         {
+-            vec_t packed[2];
++            // Store all transformed bytes before scanning.
+             UNROLLED_FOR (IndexType k = 0; k < 2; ++k)
+             {
+                 const IndexType i = (j + k) * 2;
+@@ -303,10 +303,13 @@
+                 vec_t result = vec_packus_16(pa, pb);
+     #endif
+ 
+-                packed[k] = out[j + k] = result;
++                out[j + k] = result;
+             }
+ 
+-            cursor.record2(packed[0], packed[1]);
++        }
++        for (IndexType j = 0; j < NumOutputChunks; j += 2)
++        {
++            cursor.record2(out[j], out[j + 1]);
+         }
+ 
+ #elif defined(USE_RVV)

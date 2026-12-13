@@ -1,0 +1,23 @@
+Compute checkers from own attackers only on checking moves
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1099,7 +1099,17 @@
+     st->capturedPiece = captured;
+ 
+     // Calculate checkers bitboard (if move gives check)
+-    st->checkersBB = givesCheck ? attackers_to(square<KING>(them)) & pieces(us) : 0;
++    st->checkersBB = 0;
++    if (givesCheck)
++    {
++        const Square king = square<KING>(them);
++        const auto [diagonal, straight] = both_attacks_bb(king, pieces());
++        st->checkersBB = pieces(us) & ((diagonal & pieces(BISHOP, QUEEN))
++                       | (straight & pieces(ROOK, QUEEN))
++                       | (attacks_bb(PAWN, king, them) & pieces(PAWN))
++                       | (attacks_bb(KNIGHT, king) & pieces(KNIGHT))
++                       | (attacks_bb(KING, king) & pieces(KING)));
++    }
+ 
+     // Update king attacks used for fast check detection
+     set_extra_bitboards();

@@ -1,0 +1,12 @@
+Skew adjacent accumulator frames by three cache lines
+
+--- a/src/nnue/nnue_accumulator.h
++++ b/src/nnue/nnue_accumulator.h
+@@ -90,6 +90,7 @@
+ 
+ struct AccumulatorState: public Accumulator, Dirties {
+     PSQFeatureSet::BlockState blockBefore;
++    alignas(CacheLineSize) unsigned char skew[3 * CacheLineSize];
+ };
+ 
+ class AccumulatorStack {

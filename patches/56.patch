@@ -1,0 +1,13 @@
+Isolate recursive move buffers from picker metadata
+
+--- a/src/movepick.h
++++ b/src/movepick.h
+@@ -74,7 +74,7 @@
+     Depth                        depth;
+     int                          ply;
+     bool                         skipQuiets = false;
+-    ExtMove                      moves[MAX_MOVES];
++    alignas(64) ExtMove                      moves[MAX_MOVES];
+ };
+ 
+ }  // namespace Stockfish

@@ -1,0 +1,19 @@
+Shrink accumulator working tile to eight ZMM registers
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -285,7 +285,14 @@
+ 
+     #ifdef VECTOR
+ 
++    #if defined(USE_AVX512)
++struct Tiling {
++    static constexpr int NumRegs = 8;
++    static constexpr int TileHeight = NumRegs * sizeof(vec_t) / 2;
++};
++    #else
+ using Tiling = SIMDTiling<Dimensions, Dimensions>;
++    #endif
+ 
+     #else
+ 

@@ -1,0 +1,16 @@
+Use narrow stores for ordinary slider and leaper move lists
+
+--- a/src/movegen.cpp
++++ b/src/movegen.cpp
+@@ -57,7 +57,10 @@
+       _mm512_cvtepi8_epi16(_mm512_castsi512_si256(_mm512_maskz_compress_epi8(to_bb, AllSquares)));
+     const __m512i moves = _mm512_or_si512(fromVec, _mm512_slli_epi16(toSquares, Move::ToSqShift));
+ 
+-    _mm512_storeu_si512(moveList, moves);
++    if (popcount(to_bb) <= 8)
++        _mm_storeu_si128(reinterpret_cast<__m128i*>(moveList), _mm512_castsi512_si128(moves));
++    else
++        _mm512_storeu_si512(moveList, moves);
+     return moveList + popcount(to_bb);
+ }
+ 

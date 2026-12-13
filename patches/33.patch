@@ -1,0 +1,16 @@
+Process threats separately from PSQ rows in the incremental kernel
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -623,8 +623,9 @@
+     {
+         Tile acc = load_tile(j, fromAcc.data());
+ 
+-        acc = apply_combined_features(j, acc, removedWeights, thrRemoved, addedWeights, thrAdded,
+-                                      featureTransformer, psqWeights);
++        acc = apply_psq_features(j, acc, psqRemoved, psqAdded, featureTransformer, psqWeights);
++        acc = apply_threat_features<-1>(j, acc, thrRemoved, featureTransformer);
++        acc = apply_threat_features<+1>(j, acc, thrAdded, featureTransformer);
+ 
+         store_tile(j, toAcc.data(), acc);
+     }

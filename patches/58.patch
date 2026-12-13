@@ -1,0 +1,20 @@
+Remove speculative history traffic on all child nodes
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1067,14 +1067,7 @@
+     // Switch side before prefetching to get correct history entries
+     sideToMove = ~sideToMove;
+ 
+-    if (history)
+-    {
+-        prefetch(&history->pawn_entry(*this)[pc][to]);
+-        prefetch(&history->pawn_correction_entry(*this));
+-        prefetch(&history->minor_piece_correction_entry(*this));
+-        prefetch(&history->nonpawn_correction_entry<WHITE>(*this));
+-        prefetch(&history->nonpawn_correction_entry<BLACK>(*this));
+-    }
++    (void) history;
+ 
+     // Move the piece. The tricky Chess960 castling is handled earlier
+     if (m.type_of() != CASTLING)

@@ -1,0 +1,24 @@
+Replace approximate TT prefetch with exact child key at handoff
+
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -700,10 +700,7 @@
+ 
+ void Search::Worker::do_move(
+   Position& pos, const Move move, const bool givesCheck, const bool capture, Stack& ss) {
+-    // prefetch_key() does not model castling, en passant or promotion exactly.
+-    // The correction-history prefetches also approximate castling and promotion.
+-    // For these rare moves the prefetches land on unused lines.
+-    prefetch(tt.get_cluster(pos.prefetch_key(move)));
++    // Issue the TT request once all special move and rule-50 changes are known.
+ 
+     const Piece  pc = pos.moved_piece(move);
+     const Square to = move.to_sq();
+@@ -719,6 +716,7 @@
+ 
+     Dirties& dirties = accumulatorStack.push(pos);
+     pos.do_move(move, givesCheck, dirties, &sharedHistory);
++    prefetch(tt.get_cluster(pos.key()));
+ 
+     ss.currentMove                   = move;
+     ss.continuationHistory           = &continuationHistory[ss.inCheck][capture][pc][to];

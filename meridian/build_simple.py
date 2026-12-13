@@ -35,14 +35,23 @@ patch("uci.cpp", 'sync_cout << Eval::trace(pos) << sync_endl;',
 patch("ucioption.cpp", 'Option(1, 1, 512, on_threads)', 'Option(1, 1, 1, on_threads)')
 # The original 1024-call timer interval overshoots short controls with NN evaluation.
 patch("search.cpp", "int(Limits.nodes / 1024)) : 1024;", "int(Limits.nodes / 1024)) : 8;")
+# Count only actual calls to the neural worker. Reset before each UCI search.
+patch("search.cpp", "void MainThread::search() {",
+      "unsigned long long neuralCalls = 0;\nvoid MainThread::search() {\n  neuralCalls = 0;")
+patch("search.cpp", '  sync_cout << "bestmove "',
+      '  sync_cout << "info string simple nodes " << Threads.nodes_searched()'
+      ' << " evals " << neuralCalls << sync_endl;\n  sync_cout << "bestmove "')
+shutil.copyfile(here/"simple_nn.cpp", "simple_nn.cpp")
+patch("simple_nn.cpp", "    worker.run(0);",
+      "    extern unsigned long long neuralCalls;\n    ++neuralCalls;\n    worker.run(0);")
 cxx = os.environ.get("CXX", "g++")
-flags = ["-O3","-march=native","-pthread","-DNDEBUG","-DIS_64BIT","-DUSE_POPCNT","-DUSE_PEXT","-I."]
+flags = ["-O3","-march=native","-pthread","-DNDEBUG","-DIS_64BIT","-DUSE_POPCNT","-DUSE_PEXT","-I.", "-I"+str(here)]
 def compile_one(p):
     obj = p.stem+".o"
     std = "-std=c++20" if p.stem == "simple_nn" else "-std=c++17"
     subprocess.run([cxx, std, *flags, "-c", p, "-o", obj], check=True)
     return obj
-files = sorted(Path(".").glob("*.cpp")) + [Path("syzygy/tbprobe.cpp"), here/"simple_nn.cpp"]
+files = sorted(Path(".").glob("*.cpp")) + [Path("syzygy/tbprobe.cpp")]
 with ThreadPoolExecutor(min(8,os.cpu_count() or 1)) as pool:
     objs = list(pool.map(compile_one, files))
 subprocess.run([cxx, *flags, *objs, *(["-static"] if os.name=="nt" else []),

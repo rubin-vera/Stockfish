@@ -724,6 +724,7 @@ ifeq ($(optimize),yes)
 	CXXFLAGS += -O3 -funroll-loops -fno-stack-protector
 
 	ifeq ($(comp),gcc)
+		CXXFLAGS += -fno-unroll-loops -fno-peel-loops
 		ifeq ($(OS), Android)
 			CXXFLAGS += -fno-gcse -mthumb -march=armv7-a -mfloat-abi=softfp
 		endif

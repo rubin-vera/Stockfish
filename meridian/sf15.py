@@ -112,13 +112,15 @@ def play(job):
                 counts.extend(int(x.split()[3]) for x in lines if x.startswith("info string nodes "))
                 line = lines[-1]
             else:
-                line = e.command(f"go nodes {args.nodes}", "bestmove")[-1]
+                limit = args.meridian_nodes if e is ref else args.nodes
+                line = e.command(f"go nodes {limit}", "bestmove")[-1]
             move = line.split()[1]
             if move in ("0000", "(none)"):
                 raise RuntimeError((pos, line))
             moves.append(move)
         score = {"1-0": 1, "1/2-1/2": .5, "0-1": 0}[result]
         rec = dict(pair=i, white="SF15" if side else "Prob", result=result,
+                   prob_limit=None if args.base_ms else args.meridian_nodes,
                    base_ms=args.base_ms, inc_ms=args.inc_ms, timeout=timed_out,
                    meridian_nodes=counts, remaining_ms=remaining // 1_000_000,
                    points=1-score if side else score, nodes=args.nodes, moves=moves)
@@ -140,12 +142,20 @@ if __name__ == "__main__":
     parser.add_argument("--out", default="sf15-results")
     parser.add_argument("--base-ms", type=int, default=0, help="Meridian only, 0 uses fixed nodes")
     parser.add_argument("--inc-ms", type=int, default=0)
+    parser.add_argument("--meridian-nodes", type=int, help="Override --nodes for Prob only")
     args = parser.parse_args()
+    if args.meridian_nodes is None:
+        args.meridian_nodes = args.nodes
+    elif args.base_ms or args.meridian_nodes <= 0:
+        parser.error("--meridian-nodes requires a positive limit and no clock")
     if args.nodes <= 0 or min(args.base_ms, args.inc_ms) < 0 or (args.inc_ms and not args.base_ms):
         parser.error("Invalid node or clock settings")
     root = Path(args.out) / str(args.nodes)
     if args.base_ms:
         root = root / f"prob-{args.base_ms}+{args.inc_ms}"
+    elif args.meridian_nodes != args.nodes:
+        root = root / f"prob-nodes-{args.meridian_nodes}"
+        print(f"Prob {args.meridian_nodes:,} vs SF15 {args.nodes:,} nodes/move", flush=True)
     root.mkdir(parents=True, exist_ok=True)
     scores, nodes, flags = [], [], 0
     with ThreadPoolExecutor(args.workers) as pool:

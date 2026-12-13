@@ -1,5 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// AVX2 experiment for the standalone evaluator. All inputs here follow ReLU.
+// Standalone INT8 evaluator. All inputs here follow ReLU.
+// Compile with -DMERIDIAN_VNNI=256 or 512 on supported CPUs. Default is AVX2.
+#ifndef MERIDIAN_VNNI
+#define MERIDIAN_VNNI 0
+#endif
+#if MERIDIAN_VNNI == 512
+#if !defined(__AVX512VNNI__)
+#error "512-bit mode requires AVX512VNNI"
+#endif
+#elif MERIDIAN_VNNI == 256
+#if !defined(__AVX512VNNI__) || !defined(__AVX512VL__)
+#error "256-bit mode requires AVX512VNNI and AVX512VL"
+#endif
+#elif MERIDIAN_VNNI != 0
+#error "Invalid MERIDIAN_VNNI width"
+#endif
 namespace q8 {
 using I = __m256i;
 enum Mode { FP, Weight, Dense, PolicyConv, Tower };
@@ -13,8 +28,12 @@ inline signed char quant(float x, float step) {
 // With both operands limited to 127, even the largest pairwise sum fits
 // in signed 16 bits, so vpmaddubsw never saturates. Accumulate into int32.
 inline I dot4(I acc, I a, I w) {
+#if MERIDIAN_VNNI == 256
+    return _mm256_dpbusd_epi32(acc, a, w);
+#else
     return _mm256_add_epi32(acc,
                             _mm256_madd_epi16(_mm256_maddubs_epi16(a, w), _mm256_set1_epi16(1)));
+#endif
 }
 template <int N> float encode(const float *src, unsigned char *dst) {
     V peak = _mm256_set1_ps(1e-12f);
@@ -60,6 +79,31 @@ struct Kernel {
         auto a = encode<1024>(x.data(), input);
         for (int r = 0; r < 8; r++)
             copy_n(input + 128 * r, 128, pad + 16 * (11 + 10 * r));
+#if MERIDIAN_VNNI == 512
+        // One vector covers all 16 output channels. Reuse each weight
+        // vector across a full rank, with eight independent dot products.
+        const __m512 mul = _mm512_mul_ps(_mm512_set1_ps(a), _mm512_loadu_ps(step));
+        const __m512 offset = _mm512_loadu_ps(bias);
+        for (int r = 0; r < 8; r++) {
+            __m512i sums[8]{};
+            for (int k = 0; k < 9; k++) {
+                const auto p = pad + 16 * ((r + k / 3) * 10 + k % 3);
+                for (int j = 0; j < 4; j++) {
+                    const auto weights = _mm512_load_si512(w[k][j]);
+                    for (int t = 0; t < 8; t++) {
+                        const auto q = _mm512_set1_epi32(word(p + 16 * t + 4 * j));
+                        sums[t] = _mm512_dpbusd_epi32(sums[t], q, weights);
+                    }
+                }
+            }
+            for (int t = 0; t < 8; t++) {
+                auto y = _mm512_fmadd_ps(mul, _mm512_cvtepi32_ps(sums[t]), offset);
+                if constexpr (act)
+                    y = _mm512_max_ps(y, _mm512_setzero_ps());
+                _mm512_storeu_ps(dst + 16 * (8 * r + t), y);
+            }
+        }
+#else
         for (int s = 0; s < 64; s += 4) {
             I accum[4][2]{};
             for (int k = 0; k < 9; k++) {
@@ -85,6 +129,7 @@ struct Kernel {
                 }
             }
         }
+#endif
     }
 };
 static Kernel kernels[5];
@@ -128,7 +173,11 @@ template <int B> void weight(float (&v)[B][2064], float (&fc)[B][128]) {
 }
 template <int B> void dense(float (&v)[B][2064], float (&fc)[B][128]) {
     alignas(64) unsigned char x[B][2112];
+#if MERIDIAN_VNNI == 512
+    alignas(64) __m512i acc[B][8]{};
+#else
     alignas(64) I acc[B][16]{};
+#endif
     float step[B];
     for (int t = 0; t < B; t++)
         step[t] = encode<2048>(v[t], x[t]);
@@ -137,16 +186,32 @@ template <int B> void dense(float (&v)[B][2064], float (&fc)[B][128]) {
             int bits = word(x[t] + 4 * i);
             if (!bits)
                 continue;
+#if MERIDIAN_VNNI == 512
+            const auto q = _mm512_set1_epi32(bits);
+            for (int j = 0; j < 8; j++)
+                acc[t][j] = _mm512_dpbusd_epi32(acc[t][j], q,
+                                                _mm512_load_si512(&packed[i][j * 16]));
+#else
             I q = _mm256_set1_epi32(bits);
             for (int j = 0; j < 16; j++)
                 acc[t][j] = dot4(acc[t][j], q, _mm256_load_si256((const I *)&packed[i][j * 8]));
+#endif
         }
     for (int t = 0; t < B; t++)
+#if MERIDIAN_VNNI == 512
+        for (int j = 0; j < 128; j += 16) {
+            auto mul = _mm512_mul_ps(_mm512_set1_ps(step[t]), _mm512_load_ps(scale + j));
+            auto y = _mm512_fmadd_ps(_mm512_cvtepi32_ps(acc[t][j / 16]), mul,
+                                     _mm512_loadu_ps(net.b + j));
+            _mm512_storeu_ps(fc[t] + j, y);
+        }
+#else
         for (int j = 0; j < 128; j += 8) {
             V mul = _mm256_mul_ps(_mm256_set1_ps(step[t]), _mm256_load_ps(scale + j));
             _mm256_store_ps(fc[t] + j, _mm256_fmadd_ps(_mm256_cvtepi32_ps(acc[t][j / 8]), mul,
                                                        _mm256_loadu_ps(net.b + j)));
         }
+#endif
 }
 
 // Verify exact dot products, packing order, edge handling and dequantization
@@ -156,7 +221,7 @@ void self_test() {
     alignas(64) float sample[1][2064]{}, fc[1][128];
     auto near = [](float a, float b) {
         if (!isfinite(a) || !isfinite(b) || abs(a - b) > 1e-5f * (1 + abs(b)))
-            throw runtime_error("AVX2 INT8 scalar check failed");
+            throw runtime_error("INT8 scalar check failed");
     };
     for (int i = 0; i < 2048; i++)
         sample[0][i] = float((i * 37 + 13) % 128);

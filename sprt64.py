@@ -1,4 +1,4 @@
-"""Local 5+0.5 Stockfish SPRT. Run from the speed-lab checkout on Linux."""
+"""Local 5+0.05 Stockfish SPRT. Run from the speed-lab checkout on Linux."""
 import argparse
 import json
 import os
@@ -16,7 +16,7 @@ FC = "7fe3497eac7cbd71cba50452945d4c405bb52f5d"
 BOOK_REV = "37751b08db745aa02babfa74056dd1168b9da803"
 BOOK = "UHO_Lichess_4852_v1.epd"
 REPO = Path(__file__).resolve().parent
-RUN = REPO / "sprt-64-5s"
+RUN = REPO / "sprt-64-5s-50ms"
 BRANCH = "disable-gcc-loop-unrolling"
 
 
@@ -84,7 +84,7 @@ def command(seed, concurrency):
         "-concurrency",str(concurrency),
         "-engine","name=Patch64","cmd=./patch64","dir=.",
         "-engine","name=Master","cmd=./master","dir=.",
-        "-each","proto=uci","tc=5+0.5","option.Threads=1","option.Hash=16",
+        "-each","proto=uci","tc=5+0.05","option.Threads=1","option.Hash=16",
         "-sprt","elo0=0","elo1=2","alpha=0.05","beta=0.05","model=normalized",
         "-pgnout","file=games.pgn","min=true","append=true",
     ]
@@ -111,6 +111,13 @@ def main():
             raise SystemExit("Match files already exist. Use --resume for an interrupted test.")
         if not 1<=args.concurrency<=len(os.sched_getaffinity(0)):
             raise SystemExit("Invalid concurrency")
+        old = REPO / "sprt-64-5s"
+        if (old/"match.json").is_file():
+            meta = json.loads((old/"match.json").read_text())
+            if (meta.get("base"),meta.get("patch"),meta.get("fastchess"),meta.get("book_rev")) == (BASE,PATCH,FC,BOOK_REV):
+                for name in ("master","patch64","fastchess",BOOK):
+                    if (old/name).is_file() and not Path(name).exists():
+                        os.link(old/name,name)
         count=prepare(min(16,len(os.sched_getaffinity(0))))
         cmd=command(secrets.randbelow(2**31-1)+1,args.concurrency)
         Path("match.json").write_text(json.dumps(dict(base=BASE,patch=PATCH,bench=count,

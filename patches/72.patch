@@ -1,0 +1,74 @@
+Combine trial 71 with GCC 256-bit vector preference (01 + 34 + 62)
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -719,6 +719,6 @@
+     Square ksq = square<KING>(c);
+ 
+-    st->blockersForKing[c] = 0;
+-    st->pinners[~c]        = 0;
++    Bitboard blockers = 0;
++    Bitboard pinnedBy = 0;
+ 
+     // Snipers are sliders that attack 's' when a piece and other snipers are removed
+@@ -735,9 +735,10 @@
+         if (b && !more_than_one(b))
+         {
+-            st->blockersForKing[c] |= b;
+-            if (b & pieces(c))
+-                st->pinners[~c] |= sniperSq;
+-        }
+-    }
++            blockers |= b;
++            pinnedBy |= square_bb(sniperSq) & (Bitboard(0) - bool(b & pieces(c)));
++        }
++    }
++    st->blockersForKing[c] = blockers;
++    st->pinners[~c] = pinnedBy;
+ }
+ 
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -642,24 +642,14 @@
+     assert(psqRemoved.size() == 1 || psqRemoved.size() == 2);
+     assert(psqAdded.size() == 1 || psqAdded.size() == 2);
+ 
+-    // Dispatch once; feature counts and row addresses stay fixed across tiles.
+-    if (psqRemoved.size() == 1)
+-    {
+-        if (psqAdded.size() == 1)
+-            apply_combined<1, 1>(perspective, featureTransformer, from, to, psqAdded, psqRemoved,
+-                                 thrAdded, thrRemoved, psqWeights);
+-        else
+-            apply_combined<1, 2>(perspective, featureTransformer, from, to, psqAdded, psqRemoved,
+-                                 thrAdded, thrRemoved, psqWeights);
+-    }
+-    else
+-    {
+-        if (psqAdded.size() == 1)
+-            apply_combined<2, 1>(perspective, featureTransformer, from, to, psqAdded, psqRemoved,
+-                                 thrAdded, thrRemoved, psqWeights);
+-        else
+-            apply_combined<2, 2>(perspective, featureTransformer, from, to, psqAdded, psqRemoved,
+-                                 thrAdded, thrRemoved, psqWeights);
++    const auto& source = from.accumulation[perspective];
++    auto& dest = to.accumulation[perspective];
++    for (IndexType j = 0; j < Dimensions; increment_index(j))
++    {
++        auto acc = load_tile(j, source.data());
++        acc = apply_combined_features(j, acc, psqRemoved, thrRemoved, psqAdded, thrAdded,
++                                      featureTransformer, psqWeights);
++        store_tile(j, dest.data(), acc);
+     }
+ }
+ 
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -724,6 +724,7 @@
+ 	CXXFLAGS += -O3 -funroll-loops -fno-stack-protector
+ 
+ 	ifeq ($(comp),gcc)
++		CXXFLAGS += -mprefer-vector-width=256
+ 		ifeq ($(OS), Android)
+ 			CXXFLAGS += -fno-gcse -mthumb -march=armv7-a -mfloat-abi=softfp
+ 		endif

@@ -1,4 +1,5 @@
-"""Run P73-122 independently against P71, native GCC PGO, fixed 200 pairs."""
+"""Run P73-122 against P71 with native GCC PGO and optional parallel testing."""
+import parallel
 import argparse
 import json
 import os
@@ -34,6 +35,9 @@ def run(args, lab):
     if args.check:
         return
     topology(args.cpus)
+    if args.parallel:
+        parallel.topology(list(range(32)))
+        print("16 parallel pairs, 256 measured, then 200 fixed pairs for passes", flush=True)
     if args.resume:
         done = set()
         for path in (lab/"batch3").glob("*/results.jsonl"):
@@ -64,6 +68,7 @@ def run(args, lab):
             folder = output / str(number)
             folder.mkdir()
             record = dict(number=number, title=title, base=base, candidate=commit,
+                          parallel=args.parallel,
                           compiler=compiler, base_tree=tree, candidate_tree=trees[number])
             print(f"Trial {number} - {title}", flush=True)
             git("update-ref", f"refs/speed-trials/batch3/{output.name}/{number}", commit)
@@ -72,8 +77,17 @@ def run(args, lab):
                     b = compile_pgo(Path(tmp), commit, cfg)
                     if signature(b) != cfg["nodes"]:
                         raise ValueError("Default signature mismatch")
-                    passed = phase(args, a, b, folder)
-                    record["confirm"] = json.loads((folder/"confirm.json").read_text())
+                    passed = True
+                    if args.parallel:
+                        waves = folder / "parallel"
+                        waves.mkdir()
+                        options = argparse.Namespace(**vars(args))
+                        options.cpus = list(range(32))
+                        passed = parallel.phase(options, a, b, waves)
+                        record["waves"] = json.loads((waves/"confirm.json").read_text())
+                    if passed:
+                        passed = phase(args, a, b, folder)
+                        record["confirm"] = json.loads((folder/"confirm.json").read_text())
                     status = "CONFIRMED" if passed else "CONFIRM_REJECTED"
             except (sp.SubprocessError, RuntimeError, ValueError, SystemExit) as exc:
                 errors += 1
@@ -82,14 +96,19 @@ def run(args, lab):
                 print("Candidate failed:", exc, flush=True)
             record["status"] = status
             gains = ""
+            if "waves" in record:
+                w = record["waves"]
+                lo, hi = w["ci95_pct"]
+                gains = (f"parallel={w['gain_pct']:+.4f}% "
+                         f"parallelCI95=[{lo:+.4f}%, {hi:+.4f}%]")
             if "confirm" in record:
                 r = record["confirm"]
                 lo, hi = r["ci95_pct"]
-                gains = (f"gain={r['gain_pct']:+.4f}% median={r['median_pct']:+.4f}% "
+                gains += (" " if gains else "") + (f"gain={r['gain_pct']:+.4f}% median={r['median_pct']:+.4f}% "
                          f"CI95=[{lo:+.4f}%, {hi:+.4f}%]")
-            print(f"RESULT {number} {status} {gains} {title}", flush=True)
             with (output/"results.jsonl").open("a") as out:
                 print(json.dumps(record), file=out)
+            print(f"RESULT {number} {status} {gains} {title}", flush=True)
     if errors:
         sys.exit(f"{errors} candidate errors, see log")
 
@@ -100,6 +119,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("numbers", type=int, nargs="*")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--parallel", action="store_true",
+                   help="256 pairs on CPUs 0-31, then verify passes on 8 and 12")
     p.add_argument("--resume", action="store_true", help="Skip completed trials from matching runs")
     p.add_argument("--seed", type=int, default=time.time_ns())
     args = p.parse_args()
@@ -120,6 +141,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-

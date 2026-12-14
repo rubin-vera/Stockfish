@@ -1,0 +1,20 @@
+Use the low sniper bit directly for P71 pinners
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -729,13 +729,14 @@
+ 
+     while (snipers)
+     {
++        const Bitboard sniperBit = snipers & (Bitboard(0) - snipers);
+         Square   sniperSq = pop_lsb(snipers);
+         Bitboard b        = between_bb(ksq, sniperSq) & occupancy;
+ 
+         if (b && !more_than_one(b))
+         {
+             blockers |= b;
+-            pinnedBy |= square_bb(sniperSq) & (Bitboard(0) - bool(b & pieces(c)));
++            pinnedBy |= sniperBit & (Bitboard(0) - bool(b & pieces(c)));
+         }
+     }
+     st->blockersForKing[c] = blockers;

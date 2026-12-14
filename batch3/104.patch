@@ -1,0 +1,14 @@
+Isolate recursive quiescence from main search inlining
+
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -1725,6 +1725,9 @@
+ // See https://www.chessprogramming.org/Horizon_Effect
+ // and https://www.chessprogramming.org/Quiescence_Search
+ template<NodeType nodeType>
++#if defined(__GNUC__)
++__attribute__((noinline))
++#endif
+ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta) {
+ 
+     static_assert(nodeType != Root);

@@ -1,0 +1,13 @@
+Avoid empty pawn vector compression and stores
+
+--- a/src/movegen.cpp
++++ b/src/movegen.cpp
+@@ -39,6 +39,8 @@
+ inline Move* splat_pawn_moves(Move* moveList, Bitboard to_bb) {
+     assert(popcount(to_bb) <= 8);  // <= 8 pawns per side
+ 
++    if (!to_bb)
++        return moveList;
+     const __m128i toSquares =
+       _mm_cvtepi8_epi16(_mm512_castsi512_si128(_mm512_maskz_compress_epi8(to_bb, AllSquares)));
+     const __m128i fromSquares = _mm_subs_epi16(toSquares, _mm_set1_epi16(offset));

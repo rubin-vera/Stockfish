@@ -1,0 +1,13 @@
+Keep only the nearest continuation correction prefetch
+
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -709,8 +709,6 @@
+     const Square to = move.to_sq();
+ 
+     prefetch(&(*(&ss - 1)->continuationCorrectionHistory)[pc][to]);
+-    prefetch(&(*(&ss - 3)->continuationCorrectionHistory)[pc][to]);
+-    prefetch(&(*(&ss - 5)->continuationCorrectionHistory)[pc][to]);
+ 
+     if (capture)
+         ss.captureEntry = &capture_entry(captureHistory, pos, move, pos.threats_by(ALL_PIECES));

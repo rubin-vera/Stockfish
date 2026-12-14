@@ -1,0 +1,18 @@
+Directly feed full-sort lists of up to sixteen into the SIMD sorter
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -163,6 +163,13 @@
+ 
+ #ifdef USE_AVX512
+     MoveSorter sorter;
++    if (limit == std::numeric_limits<int>::min() && end - begin <= MoveSorter::MAX_ELEMENTS)
++    {
++        for (; p < end; ++p)
++            sorter.insert(*p);
++        sorter.write_sorted(begin, end - begin);
++        return;
++    }
+     for (; p < end; ++p)
+         if (p->value >= limit)
+         {

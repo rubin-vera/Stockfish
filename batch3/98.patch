@@ -1,0 +1,26 @@
+Expand single perspective PSQ deltas before threats
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -681,19 +681,19 @@
+ 
+     if constexpr (Forward)
+     {
++        PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqRemoved, psqAdded);
+         ThreatFeatureSet::append_changed_indices(perspective, ksq, dirtyThreats, thrRemoved,
+                                                  thrAdded, threatPpBase, pfStride);
+         PairFeatureSet::append_changed_indices(perspective, ksq, dirtyPawnPairs, thrRemoved,
+                                                thrAdded, threatPpBase, pfStride);
+-        PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqRemoved, psqAdded);
+     }
+     else
+     {
++        PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqAdded, psqRemoved);
+         ThreatFeatureSet::append_changed_indices(perspective, ksq, dirtyThreats, thrAdded,
+                                                  thrRemoved, threatPpBase, pfStride);
+         PairFeatureSet::append_changed_indices(perspective, ksq, dirtyPawnPairs, thrAdded,
+                                                thrRemoved, threatPpBase, pfStride);
+-        PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqAdded, psqRemoved);
+     }
+ 
+     apply_combined(perspective, featureTransformer, computed, target_state, psqAdded, psqRemoved,

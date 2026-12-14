@@ -1,0 +1,22 @@
+Widen compressed destinations directly as unsigned words
+
+--- a/src/movegen.cpp
++++ b/src/movegen.cpp
+@@ -40,7 +40,7 @@
+     assert(popcount(to_bb) <= 8);  // <= 8 pawns per side
+ 
+     const __m128i toSquares =
+-      _mm_cvtepi8_epi16(_mm512_castsi512_si128(_mm512_maskz_compress_epi8(to_bb, AllSquares)));
++      _mm_cvtepu8_epi16(_mm512_castsi512_si128(_mm512_maskz_compress_epi8(to_bb, AllSquares)));
+     const __m128i fromSquares = _mm_subs_epi16(toSquares, _mm_set1_epi16(offset));
+     const __m128i moves       = _mm_or_si128(_mm_slli_epi16(fromSquares, Move::FromSqShift),
+                                              _mm_slli_epi16(toSquares, Move::ToSqShift));
+@@ -54,7 +54,7 @@
+ 
+     const __m512i fromVec = _mm512_set1_epi16(Move(from, SQUARE_ZERO).raw());
+     const __m512i toSquares =
+-      _mm512_cvtepi8_epi16(_mm512_castsi512_si256(_mm512_maskz_compress_epi8(to_bb, AllSquares)));
++      _mm512_cvtepu8_epi16(_mm512_castsi512_si256(_mm512_maskz_compress_epi8(to_bb, AllSquares)));
+     const __m512i moves = _mm512_or_si512(fromVec, _mm512_slli_epi16(toSquares, Move::ToSqShift));
+ 
+     _mm512_storeu_si512(moveList, moves);

@@ -1,0 +1,17 @@
+Skip castling key lookups when no rights change
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -988,9 +988,10 @@
+     }
+ 
+     // Update castling rights.
+-    k ^= Zobrist::castling[st->castlingRights];
++    const auto oldRights = st->castlingRights;
+     st->castlingRights &= ~(castlingRightsMask[from] | castlingRightsMask[to]);
+-    k ^= Zobrist::castling[st->castlingRights];
++    if (oldRights != st->castlingRights)
++        k ^= Zobrist::castling[oldRights] ^ Zobrist::castling[st->castlingRights];
+ 
+     // If the moving piece is a pawn do some special extra work
+     if (type_of(pc) == PAWN)

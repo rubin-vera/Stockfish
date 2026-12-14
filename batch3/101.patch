@@ -1,0 +1,32 @@
+Compare packed TT lanes directly in priority order
+
+--- a/src/tt.cpp
++++ b/src/tt.cpp
+@@ -269,19 +269,14 @@
+     auto&          tte     = cluster->entry;
+     const u64      key21   = key & KeyMask;  // Use the low 21 bits as key inside the cluster
+ 
+-    constexpr u64 KeyLsb  = 1ULL | (1ULL << KeyBits) | (1ULL << 2 * KeyBits);
+-    constexpr u64 KeyMsb  = KeyLsb << (KeyBits - 1);
+-    const u64     keys    = cluster->keys;
+-    const u64     keyXors = keys ^ (KeyLsb * key21);
+-    // This bit twiddling trick will produce a one in the last (=most significant) bit of
+-    // the first 21bit block matching key21. The bits before that first matching block will
+-    // be all zeros, but after the first matching block there could be garbage.
+-    const u64 matches = (keyXors - KeyLsb) & ~keyXors & KeyMsb;
+-
+-    if (matches)
+-    {
+-        static_assert(KeyBits == 21, "Index computation below assumes KeyBits == 21");
+-        const int i = (int(lsb(matches)) >> 4) - 1;
++    const u64 keys = cluster->keys;
++    const int hit = (keys & KeyMask) == key21 ? 0
++                  : ((keys >> KeyBits) & KeyMask) == key21 ? 1
++                  : ((keys >> (2 * KeyBits)) & KeyMask) == key21 ? 2 : -1;
++
++    if (hit >= 0)
++    {
++        const int i = hit;
+         // This gap is the main place for read races.
+         // After `read()` completes, that copy is final, but may be self-inconsistent.
+         if (tte[i].is_occupied())

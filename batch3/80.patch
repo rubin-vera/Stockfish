@@ -1,0 +1,13 @@
+Prefetch the most recent eligible repetition state during move setup
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1068,6 +1068,8 @@
+     // Switch side before prefetching to get correct history entries
+     sideToMove = ~sideToMove;
+ 
++    if (st->repWindow >= 4)
++        prefetch(&stateInfos[(stateIdx - 4) & (MAX_HIST - 1)]);
+     if (history)
+     {
+         prefetch(&history->pawn_entry(*this)[pc][to]);

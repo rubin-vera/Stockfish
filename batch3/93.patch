@@ -1,0 +1,19 @@
+Publish stack continuation pointers ahead of position update
+
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -717,12 +717,11 @@
+ 
+     ++nodes;
+ 
+-    Dirties& dirties = accumulatorStack.push(pos);
+-    pos.do_move(move, givesCheck, dirties, &sharedHistory);
+-
+     ss.currentMove                   = move;
+     ss.continuationHistory           = &continuationHistory[ss.inCheck][capture][pc][to];
+     ss.continuationCorrectionHistory = &continuationCorrectionHistory[pc][to];
++    Dirties& dirties = accumulatorStack.push(pos);
++    pos.do_move(move, givesCheck, dirties, &sharedHistory);
+ }
+ 
+ void Search::Worker::do_null_move(Position& pos, Stack* const ss) {

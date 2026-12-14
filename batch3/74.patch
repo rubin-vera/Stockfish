@@ -1,0 +1,19 @@
+Mask both P71 pin outputs with the singleton test
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -732,11 +732,9 @@
+         Square   sniperSq = pop_lsb(snipers);
+         Bitboard b        = between_bb(ksq, sniperSq) & occupancy;
+ 
+-        if (b && !more_than_one(b))
+-        {
+-            blockers |= b;
+-            pinnedBy |= square_bb(sniperSq) & (Bitboard(0) - bool(b & pieces(c)));
+-        }
++        const Bitboard single = Bitboard(0) - !more_than_one(b);
++        blockers |= b & single;
++        pinnedBy |= square_bb(sniperSq) & (Bitboard(0) - bool(b & single & pieces(c)));
+     }
+     st->blockersForKing[c] = blockers;
+     st->pinners[~c] = pinnedBy;

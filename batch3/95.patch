@@ -1,0 +1,12 @@
+Issue an additional early child TT request during quiescence
+
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -1849,6 +1849,7 @@
+     {
+         assert(move.is_ok());
+ 
++        prefetch(tt.get_cluster(pos.prefetch_key(move)));
+         givesCheck = pos.gives_check(move);
+         capture    = pos.capture_stage(move);
+ 

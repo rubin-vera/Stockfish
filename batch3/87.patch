@@ -1,0 +1,16 @@
+Use full stores for complete eight-move output groups
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -79,7 +79,10 @@
+             {
+                 const __m512i extMoves =
+                   _mm512_permutex2var_epi32(sortedMoves, indices, sortedValues);
+-                _mm512_mask_storeu_epi64(moves + offset, (1 << storeCount) - 1, extMoves);
++                if (storeCount >= 8)
++                    _mm512_storeu_si512(moves + offset, extMoves);
++                else
++                    _mm512_mask_storeu_epi64(moves + offset, (1 << storeCount) - 1, extMoves);
+             }
+         };
+ 

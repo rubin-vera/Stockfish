@@ -1,0 +1,16 @@
+Request child TT data with L2 locality
+
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -703,7 +703,11 @@
+     // prefetch_key() does not model castling, en passant or promotion exactly.
+     // The correction-history prefetches also approximate castling and promotion.
+     // For these rare moves the prefetches land on unused lines.
++#if defined(__GNUC__)
++    __builtin_prefetch(tt.get_cluster(pos.prefetch_key(move)), 0, 2);
++#else
+     prefetch(tt.get_cluster(pos.prefetch_key(move)));
++#endif
+ 
+     const Piece  pc = pos.moved_piece(move);
+     const Square to = move.to_sq();

@@ -1,0 +1,18 @@
+Build placement snapshot before checker and pin scans
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -1100,12 +1100,12 @@
+     st->capturedPiece = captured;
+ 
+     // Calculate checkers bitboard (if move gives check)
++    st->piecePlacement = pack_pieces(board);
+     st->checkersBB = givesCheck ? attackers_to(square<KING>(them)) & pieces(us) : 0;
+ 
+     // Update king attacks used for fast check detection
+     set_extra_bitboards();
+ 
+-    st->piecePlacement = pack_pieces(board);
+ 
+     // Calculate the repetition info. It is the ply distance from the previous
+     // occurrence of the same position, negative in the 3-fold case, or zero

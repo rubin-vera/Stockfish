@@ -1,0 +1,14 @@
+Keep the P71 dynamic tile kernel out of line
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -630,6 +630,9 @@
+     }
+ }
+ 
++#if defined(__GNUC__)
++__attribute__((noinline))
++#endif
+ void apply_combined(Color                              perspective,
+                     const FeatureTransformer&          featureTransformer,
+                     const AccumulatorState&            from,

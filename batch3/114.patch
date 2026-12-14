@@ -1,0 +1,13 @@
+Use simple block layout instead of superblock duplication
+
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -1449,7 +1449,7 @@
+ 
+ gcc-profile-use:
+ 	$(MAKE) ARCH=$(ARCH) COMP=$(COMP) \
+-	EXTRACXXFLAGS='-fprofile-use=profdir -fno-peel-loops -fno-tracer' \
++	EXTRACXXFLAGS='-fprofile-use=profdir -fno-peel-loops -fno-tracer -freorder-blocks-algorithm=simple' \
+ 	EXTRACXXFLAGS+=$(EXTRAPROFILEFLAGS) \
+ 	EXTRALDFLAGS='-lgcov' \
+ 	all

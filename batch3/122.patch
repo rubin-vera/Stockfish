@@ -1,0 +1,13 @@
+Keep original translation unit boundaries in LTO
+
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -954,7 +954,7 @@
+ 			else ifeq ($(shell test "$(gccmajorv)" -le 13 2>/dev/null && echo true),true)
+ 				CXXFLAGS += -flto -flto-partition=one
+ 			else
+-				CXXFLAGS += -flto -flto-partition=balanced
++				CXXFLAGS += -flto -flto-partition=1to1
+ 			endif
+ 			LDFLAGS += $(CXXFLAGS) -flto=jobserver
+ 		else

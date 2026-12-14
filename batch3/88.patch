@@ -1,0 +1,16 @@
+Bypass dispatch switch for the TT move
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -356,6 +356,11 @@
+ // picking the move with the highest score from a list of generated moves.
+ Move MovePicker::next_move() {
+ 
++    if (stage == TT)
++    {
++        stage = INIT_FIRST_STAGE;
++        return ttMove;
++    }
+     constexpr int goodQuietThreshold = -14000;
+ dispatch:
+     switch (stage)

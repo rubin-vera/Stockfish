@@ -1,0 +1,22 @@
+Skip move scoring setup on an empty generated list
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -256,6 +256,9 @@
+ 
+     static_assert(Type == CAPTURES || Type == QUIETS || Type == EVASIONS, "Wrong type");
+ 
++    const MoveList<Type> ml(pos);  // move generation
++    if (!ml.size())
++        return cur;
+     const Color us = pos.side_to_move();
+ 
+     [[maybe_unused]] Bitboard threatByLesser[KING + 1];
+@@ -269,7 +272,6 @@
+         threatByLesser[KING]  = 0;
+     }
+ 
+-    const MoveList<Type> ml(pos);  // move generation
+ 
+     [[maybe_unused]] const Bitboard threats =
+       Type == CAPTURES && ml.size() ? pos.threats_by(ALL_PIECES) : 0;

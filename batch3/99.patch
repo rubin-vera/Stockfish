@@ -1,0 +1,17 @@
+Process additive rows first in the combined accumulator kernel
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -588,10 +588,10 @@
+                                               const FeatureTransformer&          ft,
+                                               const WeightType*                  psqBase) {
+     const i8 *oddRemoved, *oddAdded;
++    acc = apply_features_but_odd<+1>(j, acc, psqAdded, thrAdded.begin(), thrAdded.ssize(), ft,
++                                     psqBase, oddAdded);
+     acc = apply_features_but_odd<-1>(j, acc, psqRemoved, thrRemoved.begin(), thrRemoved.ssize(), ft,
+                                      psqBase, oddRemoved);
+-    acc = apply_features_but_odd<+1>(j, acc, psqAdded, thrAdded.begin(), thrAdded.ssize(), ft,
+-                                     psqBase, oddAdded);
+     return apply_odd_features(j, acc, oddRemoved, oddAdded);
+ }
+ 

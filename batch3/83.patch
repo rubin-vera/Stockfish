@@ -1,0 +1,22 @@
+Reduce quiet histories with independent pair sums
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -305,13 +305,10 @@
+             // Use a local accumulator to eliminate redundant stores to m.value
+ 
+             // histories
+-            int value = 2 * (*mainHist)[m.raw()];
+-            value += 2 * (*pawnHist)[pc][to];
+-            value += (*ch0)[pc][to];
+-            value += (*ch1)[pc][to];
+-            value += (*ch2)[pc][to];
+-            value += (*ch3)[pc][to];
+-            value += (*ch5)[pc][to];
++            const int recentSum = (*ch0)[pc][to] + (*ch1)[pc][to];
++            const int distantSum = (*ch2)[pc][to] + (*ch3)[pc][to];
++            int value = 2 * ((*mainHist)[m.raw()] + (*pawnHist)[pc][to])
++                      + (recentSum + distantSum) + (*ch5)[pc][to];
+ 
+             // penalty for moving to a square threatened by a lesser piece
+             // or bonus for escaping an attack by a lesser piece.

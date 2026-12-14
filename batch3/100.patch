@@ -1,0 +1,17 @@
+Specialize only one-for-one PSQ updates on P71
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -642,6 +642,12 @@
+     assert(psqRemoved.size() == 1 || psqRemoved.size() == 2);
+     assert(psqAdded.size() == 1 || psqAdded.size() == 2);
+ 
++    if (psqRemoved.size() == 1 && psqAdded.size() == 1)
++    {
++        apply_combined<1, 1>(perspective, featureTransformer, from, to, psqAdded, psqRemoved,
++                             thrAdded, thrRemoved, psqWeights);
++        return;
++    }
+     const auto& source = from.accumulation[perspective];
+     auto& dest = to.accumulation[perspective];
+     for (IndexType j = 0; j < Dimensions; increment_index(j))

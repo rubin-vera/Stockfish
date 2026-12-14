@@ -1,0 +1,25 @@
+Prepare both PSQ lists before threat expansion
+
+--- a/src/nnue/nnue_accumulator.cpp
++++ b/src/nnue/nnue_accumulator.cpp
+@@ -721,16 +721,16 @@
+     const auto* threat_pp_base = &featureTransformer.threatAndPpWeights[0];
+     const auto  pf_stride      = FeatureTransformer::OutputDimensions;
+ 
++    PSQFeatureSet::append_changed_indices(WHITE, white_ksq, target_state.dirtyPiece,
++                                          psq_removed[WHITE], psq_added[WHITE]);
++    PSQFeatureSet::append_changed_indices(BLACK, black_ksq, target_state.dirtyPiece,
++                                          psq_removed[BLACK], psq_added[BLACK]);
+     ThreatFeatureSet::append_changed_indices_both(
+       white_ksq, black_ksq, target_state.dirtyThreats, thr_removed[WHITE], thr_added[WHITE],
+       thr_removed[BLACK], thr_added[BLACK], threat_pp_base, pf_stride);
+     PairFeatureSet::append_changed_indices_both(
+       white_ksq, black_ksq, target_state.dirtyPawnPairs, thr_removed[WHITE], thr_added[WHITE],
+       thr_removed[BLACK], thr_added[BLACK], threat_pp_base, pf_stride);
+-    PSQFeatureSet::append_changed_indices(WHITE, white_ksq, target_state.dirtyPiece,
+-                                          psq_removed[WHITE], psq_added[WHITE]);
+-    PSQFeatureSet::append_changed_indices(BLACK, black_ksq, target_state.dirtyPiece,
+-                                          psq_removed[BLACK], psq_added[BLACK]);
+ 
+     apply_combined(WHITE, featureTransformer, computed, target_state, psq_added[WHITE],
+                    psq_removed[WHITE], thr_added[WHITE], thr_removed[WHITE],

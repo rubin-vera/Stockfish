@@ -1,0 +1,18 @@
+Stop partition scan immediately when SIMD sorter fills
+
+--- a/src/movepick.cpp
++++ b/src/movepick.cpp
+@@ -163,12 +163,9 @@
+ 
+ #ifdef USE_AVX512
+     MoveSorter sorter;
+-    for (; p < end; ++p)
++    for (; p < end && sortedEnd - begin < MoveSorter::MAX_ELEMENTS; ++p)
+         if (p->value >= limit)
+         {
+-            if (sortedEnd - begin >= MoveSorter::MAX_ELEMENTS)  // sorter full
+-                break;
+-
+             sorter.insert(*p);
+             *p = *sortedEnd++;
+         }

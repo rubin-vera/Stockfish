@@ -1,0 +1,13 @@
+Train PGO on deeper searches at depth 14
+
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -73,7 +73,7 @@
+ BINDIR = $(PREFIX)/bin
+ 
+ ### Built-in benchmark for pgo-builds
+-PGOBENCH = $(RUN_PREFIX) ./$(EXE) bench
++PGOBENCH = $(RUN_PREFIX) ./$(EXE) bench 16 1 14
+ 
+ ### Source and object files
+ SRCS = attacks.cpp benchmark.cpp bitboard.cpp evaluate.cpp main.cpp \

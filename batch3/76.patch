@@ -1,0 +1,18 @@
+Issue king ray lookups before both pin scans
+
+--- a/src/position.cpp
++++ b/src/position.cpp
+@@ -557,11 +557,10 @@
+ // computed lazily by compute_threats().
+ void Position::set_extra_bitboards() const {
+ 
++    Square ksq                              = square<KING>(~sideToMove);
++    const auto [bishopAttacks, rookAttacks] = both_attacks_bb(ksq, pieces());
+     update_slider_blockers(WHITE);
+     update_slider_blockers(BLACK);
+-
+-    Square ksq                              = square<KING>(~sideToMove);
+-    const auto [bishopAttacks, rookAttacks] = both_attacks_bb(ksq, pieces());
+ 
+     st->checkSquares[PAWN]   = attacks_bb(PAWN, ksq, ~sideToMove);
+     st->checkSquares[KNIGHT] = attacks_bb(KNIGHT, ksq);

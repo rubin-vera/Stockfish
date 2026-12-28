@@ -413,11 +413,7 @@ bool Search::Worker::iterative_deepening() {
     PVMoves pv;
 
     RootPVMoves lastBestMovePV;
-    Depth       lastBestMoveDepth = 0;
     Value       lastBestMoveScore = -VALUE_INFINITE;
-
-    double timeReduction = 1, totBestMoveChanges = 0;
-    int    iterIdx = 0;
 
     // Allocate stack with extra size to allow access from (ss - 7) to (ss + 2):
     // (ss - 7) is needed for update_continuation_histories(ss - 1) which accesses (ss - 6),
@@ -449,7 +445,6 @@ bool Search::Worker::iterative_deepening() {
     multiPV = std::min(multiPV, rootMoves.size());
 
     int  searchAgainCounter = 0;
-    u64  totalEffort        = 0;
     bool uciPvSent          = false;
 
     lowPlyHistory.fill(105);
@@ -530,9 +525,6 @@ bool Search::Worker::iterative_deepening() {
                 uciPvSent = (pvIdx + 1 == multiPV);
             }
 
-            if (mainThread && !pvIdx)
-                totalEffort = u64(nodes);
-
             if (threads.stop)
                 break;
         }
@@ -543,9 +535,6 @@ bool Search::Worker::iterative_deepening() {
 
         if (!threads.stop)
         {
-            if (lastBestMovePV.empty() || lastBestMovePV[0] != rootMoves[0].pv[0])
-                lastBestMoveDepth = rootDepth;
-
             // Do not replace (shorter) mate scores from a previous iteration
             if (!forgottenMate)
             {
@@ -595,37 +584,7 @@ bool Search::Worker::iterative_deepening() {
         // Do we have time for the next iteration? Can we stop searching now?
         if (limits.use_time_management() && !threads.stop && !mainThread->stopOnPonderhit)
         {
-            u64 nodesEffort = rootMoves[0].effort * 100000 / std::max(u64(1), totalEffort);
-
-            double fallingEval =
-              (11.48 + 2.30 * (mainThread->bestPreviousAverageScore - rootMoves[0].score)
-               + 1.1 * (mainThread->iterValue[iterIdx] - rootMoves[0].score))
-              / 100.0;
-            fallingEval = std::clamp(fallingEval, 0.576, 1.728);
-
-            // If the bestMove is stable over several iterations, reduce time accordingly
-            timeReduction = std::clamp(
-              interpolate(double(rootDepth - lastBestMoveDepth), 4.96, 18.79, 0.639, 1.712), 0.629,
-              1.544);
-
-            double reduction =
-              (1.468 + mainThread->previousTimeReduction) / (2.284 * timeReduction);
-
-            // Age out and update PV variability metric
-            totBestMoveChanges /= 2;
-            for (auto&& th : threads)
-            {
-                totBestMoveChanges += th->worker->bestMoveChanges;
-                th->worker->bestMoveChanges = 0;
-            }
-
-            double bestMoveInstability = 1.077 + 2.229 * totBestMoveChanges / threads.size();
-
-            double highBestMoveEffort = std::clamp(
-              interpolate(i64(nodesEffort), i64(75800), i64(104510), 0.969, 0.714), 0.693, 0.838);
-
-            double totalTime = mainThread->tm.optimum() * fallingEval * reduction
-                             * bestMoveInstability * highBestMoveEffort;
+            double totalTime = double(mainThread->tm.optimum());
 
             if (rootMoves.size() == 1)
                 // Cap used time to 0.5s for a better viewer experience
@@ -654,14 +613,10 @@ bool Search::Worker::iterative_deepening() {
         if (limits.movetime && !mainThread->ponder && elapsed() >= limits.movetime)
             threads.stop = true;
 
-        mainThread->iterValue[iterIdx] = rootMoves[0].score;
-        iterIdx                        = (iterIdx + 1) & 3;
     }
 
     if (!mainThread)
         return false;
-
-    mainThread->previousTimeReduction = timeReduction;
 
     // If the skill level is enabled, swap the best PV line with the sub-optimal one
     if (skill.enabled())
@@ -800,7 +755,6 @@ void Search::Worker::undo_move(Position& pos, const Move move) {
 
 void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
-
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(-5);
@@ -826,7 +780,6 @@ void Search::Worker::clear() {
 
     refreshTable.clear(network[numaAccessToken]);
 }
-
 
 // Main search function for both PV and non-PV nodes
 template<NodeType nodeType>
@@ -1093,7 +1046,6 @@ Value Search::Worker::search(
             sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << evalDiff * 14;
     }
 
-
     // Step 8. Razoring
     // If eval is really low, skip search entirely and return the qsearch value
     if (allNode && eval < alpha - 339 * depth && !seekMate)
@@ -1228,7 +1180,6 @@ moves_loop:  // When in check, search starts here
     const PieceToHistory* contHist[] = {
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
-
 
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
                   &sharedHistory, ss->ply);
@@ -1721,7 +1672,6 @@ moves_loop:  // When in check, search starts here
     return bestValue;
 }
 
-
 // Quiescence search extends the main search with tactical moves to reduce
 // the horizon effect when static evaluation alone would be misleading.
 // See https://www.chessprogramming.org/Horizon_Effect
@@ -1952,7 +1902,6 @@ TimePoint Search::Worker::elapsed() const {
     return main_manager()->tm.elapsed([this]() { return threads.nodes_searched(); });
 }
 
-
 // Evaluate the current position of the game tree, from the point of view of
 // the side to move.
 Value Search::Worker::evaluate(const Position& pos) {
@@ -1965,7 +1914,6 @@ namespace {
 // "plies to mate from the current position". Standard scores are unchanged.
 // The function is called before storing a value in the transposition table.
 Value value_to_tt(Value v, int ply) { return is_win(v) ? v + ply : is_loss(v) ? v - ply : v; }
-
 
 // Inverse of value_to_tt(): it adjusts a mate or TB score from the transposition
 // table (which refers to the plies to mate/be mated from current position) to
@@ -2007,7 +1955,6 @@ Value value_from_tt(Value v, int ply, int r50c) {
 
     return v;
 }
-
 
 // Updates stats at the end of search() when a bestMove is found
 void update_all_stats(const Position& pos,
@@ -2058,7 +2005,6 @@ void update_all_stats(const Position& pos,
     for (const Move move : capturesSearched)
         capture_entry(captureHistory, pos, move, threats) << -malus * 1380 / 1024;
 }
-
 
 // Updates the continuation histories for the move pairs formed by
 // the current move and the moves played in previous plies.
@@ -2451,7 +2397,6 @@ void RootMove::update_statistics(Value value, u64 nodesSearched) {
           Value((v2 * w_mss + int64_t(meanSquaredScore) * (Scale - w_mss)) / Scale);
 }
 
-
 // Called in case we have no ponder move before exiting the search,
 // for instance, in case we stop the search during a fail high at root.
 // We try hard to have a ponder move to return to the GUI, otherwise
@@ -2472,6 +2417,5 @@ bool RootMove::extract_ponder_from_tt(const TranspositionTable& tt, Position& po
     pos.undo_move(pv[0]);
     return pv.size() > 1;
 }
-
 
 }  // namespace Stockfish
